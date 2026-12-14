@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.23.18 (2026-12-14)
+
+### Fixed
+- **Android Auto 18.1 compatibility — restores the three layout modes.** AA 18.1 inserted a new
+  parameter into its internal `LayoutInfo` constructor (shifting the object parameter from index 6 to
+  7), which no longer matched the layout hook's rigid constructor shape, so it threw. Because the hook
+  dispatcher ran every hook's class-resolution in one pass without isolation, that single throw
+  aborted the entire Android Auto integration — leaving Android Auto stuck in the multitasking/dashboard
+  layout on every screen (multitasking / single-app / fullscreen no longer switchable), and the
+  facet-bar Home button and DPI hook disabled. The `LayoutInfo` matcher now keys off only the stable
+  leading parameters.
+- **Fixed the DPI hook's `DisplayParams` constructor match** — AA 18.1 appended an object parameter,
+  so the old `last-param-is-int` check matched the synthetic default constructor; it now targets the
+  real one.
+
+### Changed
+- **Hardened the Android Auto hook dispatcher** — each hook now resolves and installs in its own
+  try/catch, so a future AA offset drift disables only that feature instead of the whole module.
+- Version updated to `versionName` `0.23#18.1-r1`, `versionCode` `3037`.
+
 ## 0.23.17 (2026-11-02)
 
 ### Fixed

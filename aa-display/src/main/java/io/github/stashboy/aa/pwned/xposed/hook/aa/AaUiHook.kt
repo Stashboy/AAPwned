@@ -162,7 +162,11 @@ object AaUiHook: AaHook() {
     }
 
     private fun resolveLayoutInfoConstructor(className: String): Constructor<*> {
-        // Keep only stable shape checks so this works across AA 16.4 and 16.6+.
+        // Match only the stable leading params hookLayout actually touches:
+        // resourceId@0, width@1, height@2, layoutType@3, isRightHandDrive@4, hasVerticalRail@5.
+        // AA 18.1 inserted a boolean at index 6 and pushed the carDisplayUiInfo object from
+        // index 6 -> 7, so positions 6+ are no longer pinned; we only require the single
+        // non-primitive object param to be present (holds across AA 16.x / 17.x / 18.x).
         val clazz = loadClass(className)
         val fallback = clazz.declaredConstructors.firstOrNull { ctor ->
             val p = ctor.parameterTypes
@@ -170,13 +174,10 @@ object AaUiHook: AaHook() {
                 && p[0] == Int::class.javaPrimitiveType
                 && p[1] == Int::class.javaPrimitiveType
                 && p[2] == Int::class.javaPrimitiveType
+                && (p[3] == Int::class.javaPrimitiveType || p[3].isEnum)
                 && p[4] == Boolean::class.javaPrimitiveType
                 && p[5] == Boolean::class.javaPrimitiveType
-                && p[7] == Boolean::class.javaPrimitiveType
-                && p[8] == Boolean::class.javaPrimitiveType
-                && p[9] == Boolean::class.javaPrimitiveType
-                && !p[6].isPrimitive
-                && (p[3] == Int::class.javaPrimitiveType || p[3].isEnum)
+                && p.any { !it.isPrimitive && !it.isEnum }
         } ?: throw NoSuchMethodException("AaUiHook: not found compatible LayoutInfo constructor for $className")
 
         fallback.isAccessible = true

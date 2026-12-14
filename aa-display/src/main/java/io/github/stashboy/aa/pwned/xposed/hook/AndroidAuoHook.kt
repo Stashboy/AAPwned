@@ -71,13 +71,15 @@ object AndroidAuoHook : BaseHook() {
                 }
                 val measureTimeMillis = measureTimeMillis {
                     hooks.forEach { h ->
-                        h.loadDexClass(bridge, lpparam)
+                        runCatching { h.loadDexClass(bridge, lpparam) }
+                            .onFailure { e -> log(h.tagName, "loadDexClass failed on this AA version; skipping this hook", e) }
                     }
                 }
                 log(tagName,"${lpparam.processName} load class measure ${measureTimeMillis}ms")
             }
             hooks.forEach { h ->
-                h.hook(config, lpparam)
+                runCatching { h.hook(config, lpparam) }
+                    .onFailure { e -> log(h.tagName, "hook failed; skipping this hook", e) }
             }
         }
     }

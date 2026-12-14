@@ -41,16 +41,12 @@ object AaDpiHook : AaHook() {
         val displayParamsClass = loadClass(classes[0].name)
         displayParamsConstructor = displayParamsClass.declaredConstructors.firstOrNull { ctor ->
             val p = ctor.parameterTypes
-            p.size >= 18 &&
-                p[0] == Int::class.javaPrimitiveType &&
-                p[1] == Int::class.javaPrimitiveType &&
-                p[2] == Int::class.javaPrimitiveType &&
-                p[3] == Int::class.javaPrimitiveType &&
-                p[4] == Int::class.javaPrimitiveType &&
-                p[5] == Int::class.javaPrimitiveType &&
-                p[6] == Int::class.javaPrimitiveType &&
-                p[7] == Int::class.javaPrimitiveType &&
-                p[8] == Int::class.javaPrimitiveType &&
+            // Target the real primary constructor, not the Kotlin default-value synthetic one.
+            // AA 18.1 appended a CarDisplayBlendedUiConfig object after index 16, so the old
+            // `p.last() == Int` check started matching the synthetic ctor (trailing default-mask int).
+            !ctor.isSynthetic &&
+                p.size >= 17 &&
+                (0..8).all { p[it] == Int::class.javaPrimitiveType } &&
                 p[9] == Float::class.javaPrimitiveType &&
                 p[10] == Int::class.javaPrimitiveType &&
                 p[11] == Float::class.javaPrimitiveType &&
@@ -58,8 +54,7 @@ object AaDpiHook : AaHook() {
                 p[13] == Rect::class.java &&
                 p[14] == Rect::class.java &&
                 List::class.java.isAssignableFrom(p[15]) &&
-                p[16].name == "com.google.android.gms.car.display.CarDisplayUiFeatures" &&
-                p.last() == Int::class.javaPrimitiveType
+                p[16].name == "com.google.android.gms.car.display.CarDisplayUiFeatures"
         } ?: throw NoSuchMethodException("AaDpiHook: not found compatible DisplayParams constructor")
         displayParamsConstructor.isAccessible = true
 
