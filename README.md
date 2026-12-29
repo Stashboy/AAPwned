@@ -17,9 +17,9 @@ AAPwned is the continuation of AADisplay under a new name and package, so it ins
 2. In **LSPosed → Modules → AAPwned**: enable it and grant its scope (**System Framework** + **Android Auto**). *(This step must be done manually — LSPosed does not expose a way to automate module enablement or scope.)*
 3. **Uninstall** the old **AADisplay** (and disable it in LSPosed).
 4. **Reboot.**
-5. Open **AAPwned** and reconfigure your settings (Default Launch Package, Delay Destroy Time, etc.) — settings do not carry over from the old package.
+5. Open **AAPwned** and reconfigure your settings (Home Launcher, Delay Destroy Time, etc.) — settings do not carry over from the old package.
 
-AAPwned should then show **Activated**. Behavior is identical to the last AADisplay release.
+AAPwned should then show **Activated**. Everything AADisplay did still works the same way, and later releases add features on top (see the [changelog](docs/CHANGELOG.md)).
 
 ## Credits
 
@@ -27,8 +27,8 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
 
 ## Version
 
-- Current module version: `0.23#18.2-r1` (Android Auto target 18.2)
-- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.19.md).
+- Current module version: `0.23#18.2-r2` (Android Auto target 18.2)
+- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.20.md).
   Older release notes are in [docs/release-notes](docs/release-notes).
 
 ## Requirements
@@ -44,10 +44,17 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
    - Android Auto
    - System Framework
 3. Reboot device.
-4. Open AAPwned and configure:
-    - Auto Open
-    - Default Launch Package
-    - Delay Destroy Time
+4. Open AAPwned, configure the following, and tap **Save**:
+    - Auto Open: opens AAPwned on the car screen by itself once per connection (no tap needed)
+    - Home Launcher: the launcher shown on the car screen and opened by Home
+    - Launch on connect (optional): an app (e.g. a map) opened on top of the Home Launcher when a car-screen
+      session starts; Home and Back still go to the launcher. Off (None) by default. Thanks to the
+      AADisplay-Beta project (koalaauto) for the idea.
+    - Delay Destroy Time: how long the session stays alive after the car disconnects, so a quick
+      reconnect resumes it. When it ends, apps you used on the car screen are closed (on the phone
+      too), except one that is on the phone's screen at that moment or that you moved from the car
+      screen to the phone. Apps you only used on the phone are left alone. The phone's floating
+      toolbar shows the countdown; tap it to end now.
     - Disable Waze on Android Auto — keeps Waze's map on the phone while connected instead of
       auto-projecting to the car (Waze still opens on the car if you launch it there). Entirely
       Android Auto-side; no Waze changes required.
