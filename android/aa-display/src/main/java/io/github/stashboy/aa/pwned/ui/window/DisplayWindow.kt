@@ -9,9 +9,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.PixelFormat
+import android.content.res.Configuration
 import android.os.CountDownTimer
 import android.view.animation.DecelerateInterpolator
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
 import androidx.core.view.ViewCompat
@@ -68,6 +70,21 @@ class DisplayWindow(
     private var mDisplayPower = true
 
     private var mDestroyJob: Job? = null
+    // True when the running countdown was started with the X button. X then cancels it (by design).
+    // A countdown started because the car side went away is not cancelled by X: X kills right away.
+    private var mDestroyUserInitiated = false
+    // Bumped by every onDestroy / onResume / onDestroyPromptly / abort. A teardown that was
+    // suspended in cancelAndJoin() while a newer call ran must not arm a countdown afterwards.
+    private var mTeardownGeneration = 0
+    // Set when the controller was expanded only to show the countdown; collapsed again on cancel.
+    private var mExpandedForTeardown = false
+    // Holds the CPU awake while the countdown runs. Without it the countdown (Handler time, which
+    // stops in deep sleep) froze with the phone locked after car-off and the session never ended.
+    private val mTeardownWakeLock by lazy {
+        Instances.powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${BuildConfig.APPLICATION_ID}:Teardown").apply {
+            setReferenceCounted(false)
+        }
+    }
     private var mChangeAlphaCountDownTimer = object : CountDownTimer(5000,5000){
         override fun onFinish() {
             mControllerBinding?.apply {
@@ -115,7 +132,12 @@ class DisplayWindow(
                 }
             } catch (e : Throwable){}
         }
+        // init()/release() pair up; calling either twice in a row (reconnects, overlapping teardown
+        // requests) used to double-register / double-unregister the MIUI receiver.
+        private var active = false
         fun init(){
+            if (active) return
+            active = true
             if(mScreenOffReplaceLockScreen){
                 AndroidHook.Power.hook()
             } else if(isSupportInteractive){
@@ -129,6 +151,8 @@ class DisplayWindow(
             AndroidHook.FuckAppUseApplicationContext.hook()
         }
         fun release(){
+            if (!active) return
+            active = false
             if(mScreenOffReplaceLockScreen){
                 AndroidHook.Power.unHook()
             } else if(isSupportInteractive){
@@ -172,10 +196,17 @@ class DisplayWindow(
             ibHideController.setOnClickListener {
                 // Toggle session teardown. First press starts the standard teardown (same path as
                 // car-off): the monitor icon turns into a countdown you can tap to kill instantly.
-                // Pressing X again while the countdown runs CANCELS the teardown and keeps the
-                // session alive. (To just tuck the toolbar away, slide it off the screen edge.)
+                // Pressing X again while an X-started countdown runs CANCELS the teardown and keeps
+                // the session alive. If the countdown was started because the car went away, there
+                // is nothing to keep alive, so X kills right away instead of cancelling.
+                // (To just tuck the toolbar away, slide it off the screen edge.)
                 if (mDestroyJob?.isActive == true) {
-                    abortDestroy()
+                    if (mDestroyUserInitiated) {
+                        abortDestroy()
+                    } else {
+                        log(TAG, "X during car-off countdown: kill now")
+                        tvDestroyTime.performClick()
+                    }
                 } else {
                     onRequestDestroy()
                 }
@@ -197,6 +228,21 @@ class DisplayWindow(
             ibExpand.setOnClickListener {
                 expandController()
             }
+            // The docked position is an absolute x, so after a rotation the collapsed handle could
+            // sit fully off-screen (toolbar looked gone while the session was alive). Re-dock when
+            // the toolbar's own window reports a configuration change. A hidden child view gets it
+            // through its window, so nothing is registered process-wide in system_server.
+            root.addView(object : View(root.context) {
+                override fun onConfigurationChanged(newConfig: Configuration?) {
+                    super.onConfigurationChanged(newConfig)
+                    post {
+                        if (mControllerStatus) {
+                            runCatching { applyControllerDockPosition() }
+                                .onFailure { log(TAG, "re-dock after configuration change failed", it) }
+                        }
+                    }
+                }
+            }.apply { visibility = View.GONE }, 0, 0)
         }
         mMirrorBinding?.apply {
             arrayOf(vHeightUmbrella1, vHeightUmbrella2).forEach {
@@ -352,59 +398,109 @@ class DisplayWindow(
     }
 
     suspend fun onResume(width: Int, height: Int){
+        mTeardownGeneration++
         mDisplayWidth = width
         mDisplayHeight = height
         mMirrorBinding?.tvVirtualDisplayInfo?.text = "$mDisplayWidth*$mDisplayHeight,$mDensityDpi"
         interactiveMonitor.init()
+        if (mDestroyJob?.isActive == true) {
+            log(TAG, "teardown countdown cancelled: car screen reconnected")
+        }
         mDestroyJob?.cancelAndJoin()
+        mDestroyJob = null
+        releaseTeardownWakeLock()
         updateDipslaySize()
         mControllerBinding?.apply {
             tvDestroyTime.visibility = View.GONE
             ibMirrorDisplay.visibility = View.VISIBLE
         }
         showController()
+        collapseIfExpandedForTeardown()
     }
 
     suspend fun onDestroyPromptly() {
+        mTeardownGeneration++
         interactiveMonitor.release()
         toggleDisplayPower(true)
         mDestroyJob?.cancelAndJoin()
+        mDestroyJob = null
+        releaseTeardownWakeLock()
         close()
     }
-    suspend fun onDestroy(onDestroySucceed: () -> Unit) {
+
+    /**
+     * Starts the delayed teardown. [reason] is logged; [userInitiated] is true for the X button.
+     * The countdown is measured against elapsedRealtime and the CPU is held awake while it runs,
+     * so it ends on time even with the phone locked and asleep after the car is switched off.
+     */
+    suspend fun onDestroy(reason: String, userInitiated: Boolean, onDestroySucceed: () -> Unit) {
+        if (mDestroyJob?.isActive == true) {
+            // A countdown is already running (e.g. car screen closed, then AAPwned's process died):
+            // keep its deadline instead of starting over. If the car side is now gone, X should end
+            // the session right away rather than cancel it.
+            if (!userInitiated && mDestroyUserInitiated) {
+                mDestroyUserInitiated = false
+            }
+            log(TAG, "teardown ($reason): countdown already running, keeping its deadline")
+            return
+        }
+        val generation = ++mTeardownGeneration
+        holdTeardownWakeLock()
         interactiveMonitor.release()
         toggleDisplayPower(true)
         mDestroyJob?.cancelAndJoin()
+        if (generation != mTeardownGeneration) {
+            log(TAG, "teardown ($reason) superseded by a newer request")
+            return
+        }
+        mDestroyUserInitiated = userInitiated
+        val startElapsed = SystemClock.elapsedRealtime()
+        val startUptime = SystemClock.uptimeMillis()
+        val finish = { how: String ->
+            log(TAG, "teardown: $how after ${(SystemClock.elapsedRealtime() - startElapsed) / 1000}s (awake ${(SystemClock.uptimeMillis() - startUptime) / 1000}s)")
+            try {
+                close()
+                onDestroySucceed()
+            } finally {
+                releaseTeardownWakeLock()
+            }
+        }
 
         // Without a controller window (e.g. inflation failed) there is no countdown UI to finish
         // the delayed teardown, so tear down now instead of leaving the virtual display alive.
         if(mDelayDestroyTime == 0 || mControllerBinding == null){
-            close()
-            onDestroySucceed()
+            log(TAG, "teardown requested ($reason): no countdown")
+            finish("done")
             return
         }
+        log(TAG, "teardown countdown started: $reason, ${mDelayDestroyTime}s, xButton=$userInitiated")
+        // Re-take the wake lock here: a reconnect that ran while we waited in cancelAndJoin() may
+        // have released it.
+        holdTeardownWakeLock()
+        revealCountdown()
         mControllerBinding?.apply {
             ibMirrorDisplay.visibility = View.GONE
             tvDestroyTime.setOnClickListener {
                 mDestroyJob?.cancel()
-                close()
-                onDestroySucceed()
+                finish("killed now")
             }
+            val deadline = startElapsed + mDelayDestroyTime * 1000L
             mDestroyJob = flow {
-                for (i in mDelayDestroyTime downTo 0) {
-                    emit(i)
-                    delay(1000)
+                while (true) {
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0) break
+                    emit(((remaining + 999) / 1000).toInt())
+                    // Wake on the next whole second of the deadline; recomputed each tick, so a
+                    // late wake-up (if the CPU slept anyway) catches up instead of drifting.
+                    delay(((remaining - 1) % 1000) + 1)
                 }
             }.onStart {
                 tvDestroyTime.visibility = View.VISIBLE
             }.onEach {
-                if(mControllerStatus){
-                    tvDestroyTime.text = "${it}S"
-                }
+                tvDestroyTime.text = "${it}S"
             }.onCompletion {
                 if(it == null){
-                    close()
-                    onDestroySucceed()
+                    finish("countdown finished")
                 }
             }.launchIn(CoroutineScope(Dispatchers.Main))
         }
@@ -414,13 +510,43 @@ class DisplayWindow(
     // countdown has not destroyed anything yet, so this just stops the timer, restores the toolbar
     // (countdown -> monitor icon), and re-acquires what onDestroy released (screen-bright monitor).
     private fun abortDestroy() {
+        mTeardownGeneration++
         mDestroyJob?.cancel()
         mDestroyJob = null
+        releaseTeardownWakeLock()
+        log(TAG, "teardown countdown cancelled: X pressed again")
         mControllerBinding?.apply {
             tvDestroyTime.visibility = View.GONE
             ibMirrorDisplay.visibility = View.VISIBLE
         }
+        collapseIfExpandedForTeardown()
         interactiveMonitor.init()
+    }
+
+    private fun holdTeardownWakeLock() {
+        runCatching { mTeardownWakeLock.acquire((mDelayDestroyTime + 30) * 1000L) }
+            .onFailure { log(TAG, "teardown wake lock acquire failed", it) }
+    }
+
+    private fun releaseTeardownWakeLock() {
+        runCatching { if (mTeardownWakeLock.isHeld) mTeardownWakeLock.release() }
+    }
+
+    // A countdown nobody can see looks like no countdown: leave the mirror view, show the toolbar
+    // and expand it if it was tucked to the edge handle.
+    private fun revealCountdown() {
+        showController()
+        if (mControllerCollapsed && mControllerBinding != null) {
+            mExpandedForTeardown = true
+            expandController()
+        }
+    }
+
+    private fun collapseIfExpandedForTeardown() {
+        if (mExpandedForTeardown) {
+            mExpandedForTeardown = false
+            collapseController()
+        }
     }
 
     fun toggleDisplayPower(displayPower: Boolean = !mDisplayPower){

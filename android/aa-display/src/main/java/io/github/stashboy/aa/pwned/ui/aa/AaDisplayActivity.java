@@ -23,6 +23,20 @@ public class AaDisplayActivity extends CarActivity {
     // so goHome() uses back navigation, which returns to the Android Auto launcher.
     public static AaDisplayActivity current = null;
 
+    // Whether the car screen is showing, and when it last came to the front (elapsedRealtime).
+    // Auto Open (CarLaunchReceiver) uses these to skip when already shown and to confirm that a
+    // launch request really opened the car screen.
+    private static volatile boolean sResumed = false;
+    private static volatile long sLastResumedAt = 0L;
+
+    public static boolean isResumed() {
+        return sResumed;
+    }
+
+    public static boolean resumedSince(long elapsedRealtime) {
+        return sResumed || sLastResumedAt >= elapsedRealtime;
+    }
+
     public void goHome() {
         // Return Android Auto to its native launcher by finishing this car activity. CarActivity
         // exposes no finish(); the actual finish lives on the host (com.google.android.gms.car.c's
@@ -86,11 +100,14 @@ public class AaDisplayActivity extends CarActivity {
     public void onResume() {
         super.onResume();
         Log.i(TAG, "onResume");
+        sLastResumedAt = android.os.SystemClock.elapsedRealtime();
+        sResumed = true;
     }
 
     @Override
     public void onPause() {
         Log.i(TAG, "onPause");
+        sResumed = false;
         super.onPause();
     }
 
@@ -144,7 +161,10 @@ public class AaDisplayActivity extends CarActivity {
     @Override
     public void onDestroy() {
         Log.i(TAG, "onDestroy");
-        if (current == this) current = null;
+        if (current == this) {
+            current = null;
+            sResumed = false;
+        }
         super.onDestroy();
     }
 

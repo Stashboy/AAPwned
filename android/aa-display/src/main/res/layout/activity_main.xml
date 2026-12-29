@@ -221,8 +221,27 @@
                     android:layout_marginTop="8dp"
                     android:textAppearance="?textAppearanceBodySmall"
                     android:visibility="gone"
-                    tools:text="Launch package is safe to use"
+                    tools:text="Home Launcher is safe to use"
                     tools:visibility="visible" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/til_auto_launch_package"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:hint="@string/auto_launch_package_title"
+                    app:helperText="@string/auto_launch_package_summary">
+
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                        android:id="@+id/actv_auto_launch_package"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:imeOptions="actionNext"
+                        android:inputType="none"
+                        android:maxLines="1"
+                        android:singleLine="true" />
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.textfield.TextInputLayout
                     android:id="@+id/til_delay_destroy_time"

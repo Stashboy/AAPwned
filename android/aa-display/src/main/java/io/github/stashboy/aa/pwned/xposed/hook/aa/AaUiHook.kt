@@ -1,11 +1,13 @@
 package io.github.stashboy.aa.pwned.xposed.hook.aa
 
+import android.app.BroadcastOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.support.car.Car
-import android.support.car.CarConnectionCallback
+import android.os.Build
+import android.os.SystemClock
+import android.view.Display
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -18,15 +20,14 @@ import com.github.kyuubiran.ezxhelper.utils.getObjectOrNull
 import com.github.kyuubiran.ezxhelper.utils.hookAfter
 import com.github.kyuubiran.ezxhelper.utils.hookBefore
 import com.github.kyuubiran.ezxhelper.utils.loadClass
+import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import de.robv.android.xposed.callbacks.XCallback
 import io.github.stashboy.aa.pwned.BuildConfig
 import io.github.stashboy.aa.pwned.R
-import io.github.stashboy.aa.pwned.service.AaActivityService
+import io.github.stashboy.aa.pwned.service.CarLaunchReceiver
 import io.github.stashboy.aa.pwned.util.AABroadcastConst
 import io.github.stashboy.aa.pwned.util.AADisplayConfig
-import io.github.stashboy.aa.pwned.util.getGmsCarFirstPartyManager
-import io.github.stashboy.aa.pwned.util.startCarAaDisplay
 import io.github.stashboy.aa.pwned.xposed.hook.AaHook
 import io.github.stashboy.aa.pwned.xposed.hook.abortMethod
 import io.github.stashboy.aa.pwned.xposed.log
@@ -139,30 +140,62 @@ object AaUiHook: AaHook() {
         }
     }
 
-    private fun autoOpenAaDisplay(context: Context) {
-        // AA 17.8 removed com.google.android.projection.gearhead.service.CarSystemUiControllerService,
-        // which the facet-bar auto-open previously used. Launch through the aauto-SDK first-party car
-        // client instead (the same proven path AaMainFragment uses), so auto-open is independent of
-        // obfuscated gearhead internals and survives future Android Auto renames. Fully guarded: any
-        // failure (incl. an unavailable manager) is a silent no-op and never disturbs the live display.
-        try {
-            val car = Car.createCar(context, object : CarConnectionCallback() {
-                override fun onConnected(connectedCar: Car) {
-                    try {
-                        connectedCar.getGmsCarFirstPartyManager().startCarAaDisplay()
-                        log(tagName, "autoOpen: startCarAaDisplay invoked")
-                    } catch (e: Throwable) {
-                        log(tagName, "autoOpen: startCarAaDisplay failed", e)
-                    } finally {
-                        runCatching { connectedCar.disconnect() }
-                    }
-                }
+    // Auto Open fires once per car connection, never again mid-session (so it cannot pull the user
+    // back after they leave AAPwned or use the kill switch). Android Auto can rebuild the facet bar
+    // and even its window display mid-session, so a "new session" is the first facet bar attached
+    // after none has been attached for SAME_SESSION_GAP_MS. A real reconnect (car off/on, cable or
+    // Wi-Fi re-handshake) takes longer than that; a mid-session rebuild swaps bars in milliseconds.
+    // Main thread only.
+    private const val SAME_SESSION_GAP_MS = 5_000L
+    private var attachedFacetBars = 0
+    private var lastFacetBarDetachedAt = 0L
 
-                override fun onDisconnected(disconnectedCar: Car) {}
-            })
-            car.connect()
+    private fun onFacetBarAttached(ctx: Context, facetBar: View, config: SharedPreferences?) {
+        val now = SystemClock.elapsedRealtime()
+        val newSession = attachedFacetBars == 0 &&
+            (lastFacetBarDetachedAt == 0L || now - lastFacetBarDetachedAt > SAME_SESSION_GAP_MS)
+        attachedFacetBars++
+        if (!newSession) return
+        val displayId = facetBar.display?.displayId ?: Display.INVALID_DISPLAY
+        runMain {
+            delay(1000)
+            requestAutoOpen(ctx, displayId, config)
+        }
+    }
+
+    private fun onFacetBarDetached() {
+        attachedFacetBars = (attachedFacetBars - 1).coerceAtLeast(0)
+        lastFacetBarDetachedAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun requestAutoOpen(ctx: Context, displayId: Int, config: SharedPreferences?) {
+        // The car connection must NOT be made here: the aauto SDK resolves its API interface
+        // classes (com.google.android.gms.car.Version, ...) through the caller's class loader, and
+        // Android Auto does not contain them, so Car.createCar fails with NoClassDefFoundError inside
+        // this process. Ask AAPwned's own process to do it (service.CarLaunchReceiver).
+        // Read the setting now rather than at process start, so a change applies on the next connection.
+        (config as? XSharedPreferences)?.let { prefs ->
+            runCatching { if (prefs.hasFileChanged()) prefs.reload() }
+        }
+        if (config != null && !AADisplayConfig.AutoOpen.get(config)) {
+            log(tagName, "autoOpen: off (car display $displayId)")
+            return
+        }
+        try {
+            val intent = Intent(AABroadcastConst.ACTION_AUTO_OPEN).apply {
+                component = ComponentName(BuildConfig.APPLICATION_ID, CarLaunchReceiver::class.java.name)
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                // Lets the receiver confirm the request really came from Android Auto.
+                val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+                ctx.sendBroadcast(intent, null, options)
+            } else {
+                ctx.sendBroadcast(intent)
+            }
+            log(tagName, "autoOpen: requested (car display $displayId)")
         } catch (e: Throwable) {
-            log(tagName, "autoOpen: car connect failed", e)
+            log(tagName, "autoOpen: request failed", e)
         }
     }
 
@@ -216,7 +249,6 @@ object AaUiHook: AaHook() {
 
     private fun hookFacetBar(config: SharedPreferences?) {
         val closeLauncherDashboard = AADisplayConfig.CloseLauncherDashboard.get(config)
-        val autoOpen = AADisplayConfig.AutoOpen.get(config)
         findMethod(LayoutInflater::class.java) {
             name == "inflate"
             && parameterCount == 3
@@ -278,14 +310,12 @@ object AaUiHook: AaHook() {
                 } else {
                     log(tagName, "AaUiHook: assistant_icon_container not found at runtime; mic not replaced")
                 }
-                if (autoOpen) {
-                    facetBar.post {
-                        runMain {
-                            delay(1000)
-                            autoOpenAaDisplay(ctx)
-                        }
-                    }
-                }
+                // Auto Open: decided when the bar attaches (see onFacetBarAttached).
+                facetBar.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = onFacetBarAttached(ctx, v, config)
+                    override fun onViewDetachedFromWindow(v: View) = onFacetBarDetached()
+                })
+                if (facetBar.isAttachedToWindow) onFacetBarAttached(ctx, facetBar, config)
             } catch (e: Throwable) {
                 log(tagName, "AaUiHook: facet-bar mic->Home swap failed", e)
             }

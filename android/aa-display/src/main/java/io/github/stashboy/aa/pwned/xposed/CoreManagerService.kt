@@ -64,6 +64,9 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
         private var mDisplayWindow: DisplayWindow? = null
         private var mAaVirtualDisplayAdapter: AaVirtualDisplayAdapter? = null
         private var mDisplayCreateInProgress = false
+        // A teardown request that arrived while a new session was still being created (there is no
+        // DisplayWindow yet to run it). Run once the session exists, unless a newer create supersedes it.
+        private var mPendingTeardownReason: String? = null
         private data class DisplayProfile(
             val width: Int,
             val height: Int,
@@ -235,11 +238,16 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
                 densityDpi = densityDpi,
                 newSession = mAaVirtualDisplayAdapter == null
             )
+            // A car screen asking for the display supersedes a teardown queued during creation.
+            mPendingTeardownReason?.let {
+                log(TAG, "deferred teardown ($it) dropped: car screen requested the display again")
+                mPendingTeardownReason = null
+            }
             mAaVirtualDisplayAdapter?.apply {
                 onReconnected(profile.width, profile.height, profile.densityDpi)
                 setSurface(surface)
                 mDisplayWindow?.onResume(profile.width, profile.height)
-                listener.onAvailableDisplay(this.mDisplayId, false)
+                notifyDisplayAvailable(listener, this.mDisplayId, false)
                 return@runMain
             }
             if (mDisplayCreateInProgress) {
@@ -258,7 +266,7 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
                 try {
                     mAaVirtualDisplayAdapter = this
                     onConnected(profile.width, profile.height, profile.densityDpi, surface){ displayId ->
-                        listener.onAvailableDisplay(displayId, true)
+                        notifyDisplayAvailable(listener, displayId, true)
                     }
                     mDisplayWindow?.onDestroyPromptly()
                     mDisplayWindow = DisplayWindow(
@@ -267,12 +275,32 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
                         profile.width,
                         profile.height,
                         profile.densityDpi,
-                        onRequestDestroy = { this@CoreManagerService.onDestroyDisplay() }
+                        onRequestDestroy = { this@CoreManagerService.requestTeardown("X button", userInitiated = true) }
                     )
                 } finally {
                     mDisplayCreateInProgress = false
                 }
+                mPendingTeardownReason?.let { reason ->
+                    mPendingTeardownReason = null
+                    requestTeardown("$reason (deferred until the session was created)", userInitiated = false)
+                } ?: run {
+                    // The car screen that asked for this session may have died while it was being
+                    // created; nothing would ever report that it closed, so start the teardown now.
+                    if (!listener.asBinder().isBinderAlive) {
+                        requestTeardown("car screen gone before the session was created", userInitiated = false)
+                    }
+                }
             }
+        }
+    }
+
+    // A binder call into the AAPwned car screen. It may already be dead; that must never throw
+    // inside system_server.
+    private fun notifyDisplayAvailable(listener: IVirtualDisplayCreatedListener, displayId: Int, create: Boolean) {
+        try {
+            listener.onAvailableDisplay(displayId, create)
+        } catch (e: Throwable) {
+            log(TAG, "car screen did not receive display $displayId (create=$create)", e)
         }
     }
 
@@ -283,13 +311,33 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
         }
     }
 
+    // Called by the AAPwned car screen when it closes (car disconnected or the screen was finished).
     override fun onDestroyDisplay(){
+        requestTeardown("car screen closed", userInitiated = false)
+    }
+
+    /**
+     * Starts the delayed session teardown. Sources: the car screen closing (onDestroyDisplay), the
+     * X button, and AAPwned's app process dying mid-session (AaVirtualDisplayAdapter).
+     */
+    fun requestTeardown(reason: String, userInitiated: Boolean) {
         runMain {
-            mDisplayWindow?.onDestroy {
+            val window = mDisplayWindow
+            if (window == null) {
+                if (mDisplayCreateInProgress) {
+                    log(TAG, "teardown ($reason) deferred: session is still being created")
+                    mPendingTeardownReason = reason
+                } else {
+                    log(TAG, "teardown ($reason) ignored: no active session")
+                }
+                return@runMain
+            }
+            window.onDestroy(reason, userInitiated) {
                 mAaVirtualDisplayAdapter?.onDestroy()
                 mDisplayWindow = null
                 mAaVirtualDisplayAdapter = null
                 mDisplayCreateInProgress = false
+                mPendingTeardownReason = null
                 clearDisplayProfileLock()
             }
         }

@@ -73,6 +73,10 @@ class MainActivity :
     private var savedDelayDestroyTime: Int = 180
     private var savedAutoOpen: Boolean = false
     private var savedDisableWazeOnAa: Boolean = false
+    // "Launch on connect": "" = None.
+    private var autoLaunchOptions: List<LauncherOption> = emptyList()
+    private var autoLaunchDisplayToPackage: Map<String, String> = emptyMap()
+    private var savedAutoLaunchPackage: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ActivityMainBinding.inflate(LayoutInflater.from(this))
@@ -204,6 +208,19 @@ class MainActivity :
             }
         }
 
+        baseBinding.actvAutoLaunchPackage.apply {
+            inputType = InputType.TYPE_NULL
+            keyListener = null
+            threshold = 0
+            isCursorVisible = false
+            isLongClickable = false
+            showSoftInputOnFocus = false
+            setTextIsSelectable(false)
+            setOnClickListener { showAllAutoLaunchOptions() }
+            setOnFocusChangeListener { _, hasFocus -> if (hasFocus) showAllAutoLaunchOptions() }
+            setOnItemClickListener { _, _, _, _ -> updateSaveButtonState() }
+        }
+
         baseBinding.actvDelayDestroyTime.apply {
             inputType = InputType.TYPE_NULL
             keyListener = null
@@ -239,12 +256,14 @@ class MainActivity :
         savedDisableWazeOnAa = AADisplayConfig.DisableWazeOnAa.get(appConfig)
         savedLauncherPackage = AADisplayConfig.LauncherPackage.get(appConfig)?.trim().orEmpty()
         savedDelayDestroyTime = AADisplayConfig.DelayDestroyTime.get(appConfig)
+        savedAutoLaunchPackage = AADisplayConfig.AutoLaunchPackage.get(appConfig)?.trim().orEmpty()
         baseBinding.switchAutoOpen.isChecked = savedAutoOpen
         baseBinding.switchDisableWazeOnAa.isChecked = savedDisableWazeOnAa
 
         detectLauncherEnvironment()
         bindLauncherDropdown()
         bindDelayDropdown()
+        bindAutoLaunchDropdown()
 
         val configuredLauncher = savedLauncherPackage.orEmpty()
         val selected = launcherOptions.firstOrNull { it.packageName == configuredLauncher }
@@ -255,6 +274,11 @@ class MainActivity :
         } else {
             baseBinding.actvLauncherPackage.setText("", false)
         }
+
+        val selectedAuto = autoLaunchOptions.firstOrNull { it.packageName == savedAutoLaunchPackage }
+        baseBinding.actvAutoLaunchPackage.setText(
+            selectedAuto?.displayName ?: getString(R.string.auto_launch_none), false
+        )
 
         val selectedDelay = delayOptions.firstOrNull { it.seconds == savedDelayDestroyTime }
             ?: delayOptions.firstOrNull()
@@ -322,6 +346,58 @@ class MainActivity :
         // Force-reset filtering so the popup always shows all launcher choices.
         adapter.filter.filter(null)
         baseBinding.actvLauncherPackage.showDropDown()
+    }
+
+    /**
+     * "Launch on connect" choices: None + apps with a launcher icon, excluding home-screen apps
+     * (the Home Launcher list), AAPwned itself and the device's default home.
+     */
+    private fun bindAutoLaunchDropdown() {
+        val pm = packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val candidates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launcherIntent, 0)
+        }
+        val homePackages = launcherOptions.map { it.packageName }.toSet()
+        val options = candidates
+            .mapNotNull { resolveInfo ->
+                val pkg = resolveInfo.activityInfo?.packageName?.trim().orEmpty()
+                if (pkg.isBlank() || pkg == packageName || pkg == defaultHomePackage || pkg in homePackages) return@mapNotNull null
+                val label = resolveInfo.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+                LauncherOption(pkg, label)
+            }
+            .distinctBy { it.packageName }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+            .let { list ->
+                // Keep a saved app that is no longer listed (uninstalled/disabled) visible instead of
+                // silently showing None, so Save does not turn on without a user change.
+                val saved = savedAutoLaunchPackage
+                if (saved.isNotBlank() && list.none { it.packageName == saved }) {
+                    list + LauncherOption(saved, getString(R.string.auto_launch_unavailable))
+                } else list
+            }
+        autoLaunchOptions = options
+        val none = getString(R.string.auto_launch_none)
+        autoLaunchDisplayToPackage = mapOf(none to "") + options.associate { it.displayName to it.packageName }
+        baseBinding.actvAutoLaunchPackage.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_list_item_1, listOf(none) + options.map { it.displayName })
+        )
+    }
+
+    private fun showAllAutoLaunchOptions() {
+        @Suppress("UNCHECKED_CAST")
+        val adapter = baseBinding.actvAutoLaunchPackage.adapter as? ArrayAdapter<String> ?: return
+        adapter.filter.filter(null)
+        baseBinding.actvAutoLaunchPackage.showDropDown()
+    }
+
+    /** Selected "Launch on connect" package; "" for None or anything unrecognized. */
+    private fun resolveSelectedAutoLaunchPackage(): String {
+        val raw = baseBinding.actvAutoLaunchPackage.text?.toString()?.trim().orEmpty()
+        return autoLaunchDisplayToPackage[raw] ?: ""
     }
 
     private fun showAllDelayOptions() {
@@ -499,11 +575,13 @@ class MainActivity :
 
         val launcherPackage = resolveSelectedLauncherPackage() ?: return
         val delay = resolveSelectedDelaySeconds() ?: return
+        val autoLaunchPackage = resolveSelectedAutoLaunchPackage().takeIf { it != launcherPackage }.orEmpty()
         val settingsSaved = appConfig.edit()
             .putBoolean(AADisplayConfig.AutoOpen.key, baseBinding.switchAutoOpen.isChecked)
             .putBoolean(AADisplayConfig.DisableWazeOnAa.key, baseBinding.switchDisableWazeOnAa.isChecked)
             .putString(AADisplayConfig.LauncherPackage.key, launcherPackage)
             .putString(AADisplayConfig.HomePackage.key, launcherPackage)
+            .putString(AADisplayConfig.AutoLaunchPackage.key, autoLaunchPackage)
             .putString(AADisplayConfig.DelayDestroyTime.key, delay.toString())
             .commit()
 
@@ -517,6 +595,7 @@ class MainActivity :
         savedAutoOpen = baseBinding.switchAutoOpen.isChecked
         savedDisableWazeOnAa = baseBinding.switchDisableWazeOnAa.isChecked
         savedLauncherPackage = launcherPackage
+        savedAutoLaunchPackage = autoLaunchPackage
         savedDelayDestroyTime = delay
         Toast.makeText(this, getString(R.string.settings_saved_successfully), Toast.LENGTH_SHORT).show()
         updateSaveButtonState()
@@ -539,6 +618,7 @@ class MainActivity :
         return currentAutoOpen != savedAutoOpen ||
             currentDisableWazeOnAa != savedDisableWazeOnAa ||
             currentLauncher != savedLauncherPackage ||
+            resolveSelectedAutoLaunchPackage() != savedAutoLaunchPackage ||
             currentDelay != savedDelayDestroyTime
     }
 

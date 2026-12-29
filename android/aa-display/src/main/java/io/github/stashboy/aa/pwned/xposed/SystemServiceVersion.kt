@@ -17,5 +17,8 @@ package io.github.stashboy.aa.pwned.xposed
  * reported BuildConfig.BUILD_TIME here.
  */
 object SystemServiceVersion {
-    const val VERSION: Long = 1L
+    // 1 = v0.23.19 (pinned resources, boot-time prefs). 2 = unreleased v0.23.20 candidate.
+    // 3 = v0.23.20 (Launch on connect, startup guard, Home hardening, session-only force-stop,
+    // car-off teardown fixes: wake-locked countdown, process-death trigger, X kills after car-off).
+    const val VERSION: Long = 3L
 }

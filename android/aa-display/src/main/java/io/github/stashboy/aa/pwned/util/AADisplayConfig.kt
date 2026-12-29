@@ -14,6 +14,9 @@ sealed class AADisplayConfig<T>(val key: String) {
 
     object LauncherPackage: StringConfig("LauncherPackage", null)
     object HomePackage: StringConfig("HomePackage", null)
+    // Optional app opened on top of the launcher when a new car-screen session starts
+    // ("Launch on connect"). Blank = launcher only (previous behavior).
+    object AutoLaunchPackage: StringConfig("AutoLaunchPackage", null)
     object AutoOpen: BooleanConfig("AutoOpen", false)
     object DisableWazeOnAa: BooleanConfig("DisableWazeOnAa", false)
     object VirtualDisplayDpi: IntConfig("VirtualDisplayDpi", 0)

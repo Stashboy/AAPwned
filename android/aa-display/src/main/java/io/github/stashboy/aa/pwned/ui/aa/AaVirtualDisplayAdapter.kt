@@ -50,13 +50,48 @@ class AaVirtualDisplayAdapter(
             "com.android.launcher3"
         )
 
+        /**
+         * Shared platform components that can show a sheet or dialog inside a car-screen app's task
+         * (sign-in, permissions, chooser, installer, file picker). Force-stopping them at teardown
+         * would break push and other apps on the phone, so they are never session apps.
+         */
+        private val NEVER_FORCE_STOP = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.phone",
+            "com.google.android.gms",
+            "com.google.android.gsf",
+            "com.android.vending",
+            "com.google.android.projection.gearhead",
+            "com.android.intentresolver",
+            "com.android.credentialmanager",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.documentsui",
+            "com.google.android.documentsui",
+            "com.android.providers.media.module",
+            "com.google.android.providers.media.module",
+        )
+
         private val BLOCKED_HOME_PACKAGES = setOf(
             BuildConfig.APPLICATION_ID,
             "android",
             "com.android.internal.app",
             "com.android.settings"
         )
+
+        /** Delay before the "Launch on connect" app starts, so it lands on top of the launcher. */
+        private const val AUTO_LAUNCH_DELAY_MS = 800L
+        /** Delay before checking that the session actually shows something / the app opened. */
+        private const val STARTUP_CHECK_DELAY_MS = 2000L
+        private const val STARTUP_CHECK_MAX_RELAUNCH = 2
     }
+
+    /** "Launch on connect" app, resolved from AutoLaunchPackage; null = launcher only. */
+    private var mAutoLaunchPackage: String? = null
+    private val mMainHandler = Handler(Looper.getMainLooper())
 
     /** Default launch package name: the app package to launch when virtual display is created, can be null */
     private var mLauncherPackage: String? = null
@@ -71,6 +106,8 @@ class AaVirtualDisplayAdapter(
     private var mLauncherPackageTaskId: Int? = null
     private var mIsDestroying = false
     private val mTrackedPackageUsers = linkedMapOf<String, MutableSet<Int>>()
+    /** Session apps whose task the user moved from the car display to the phone. Guarded by mTrackedPackageUsers. */
+    private val mHandedOffPackages = linkedSetOf<String>()
     private val mTaskStackListener = TaskStackListener()
     var mDisplayId = Display.INVALID_DISPLAY
     var mDensityDpi: Int = 0
@@ -89,7 +126,12 @@ class AaVirtualDisplayAdapter(
             mShellManager = IShellManager.Stub.asInterface(service)
             if(mDoInit) return
             mDoInit = !mDoInit
-            mShellManager?.createVirtualDisplayBefore()
+            // Binder call into AAPwned's app process; it may die at any moment.
+            try {
+                mShellManager?.createVirtualDisplayBefore()
+            } catch (e: Throwable) {
+                log(TAG, "createVirtualDisplayBefore ignored:", e)
+            }
             runMain {
                onReady(this@AaVirtualDisplayAdapter)
             }
@@ -97,6 +139,12 @@ class AaVirtualDisplayAdapter(
         override fun onServiceDisconnected(name: ComponentName) {
             log(TAG, "ShellManagerService disconnected: $name")
             mShellManager = null
+            // ShellManagerService lives in AAPwned's app process, the same process as the car
+            // screen. If that process dies mid-session, the car screen can no longer report that it
+            // closed, so start the teardown here (a reconnect within the countdown cancels it).
+            if (!mIsDestroying && mDisplayId != Display.INVALID_DISPLAY) {
+                CoreManagerService.instance.requestTeardown("AAPwned app process died", userInitiated = false)
+            }
         }
     }
 
@@ -110,6 +158,16 @@ class AaVirtualDisplayAdapter(
             , AppCompatActivity.BIND_AUTO_CREATE
         )
         log(TAG, "bind ShellManagerService requested=$bound")
+        // The session is created when ShellManagerService connects (it runs the optional
+        // "before create" shell commands). If it never connects, create the session anyway
+        // instead of leaving every later create blocked behind mDisplayCreateInProgress.
+        mMainHandler.postDelayed({
+            if (!mDoInit) {
+                mDoInit = true
+                log(TAG, "ShellManagerService did not connect (bound=$bound); creating the session without it")
+                runMain { onReady(this@AaVirtualDisplayAdapter) }
+            }
+        }, if (bound) 3000L else 0L)
     }
 
     fun setSurface(surface: Surface?){
@@ -124,7 +182,10 @@ class AaVirtualDisplayAdapter(
     @SuppressLint("WrongConstant")
     fun onConnected(width: Int, height: Int, densityDpi: Int, surface: Surface?, onVirtualDisplayCreated: ((Int) -> Unit)) {
         mIsDestroying = false
-        mTrackedPackageUsers.clear()
+        synchronized(mTrackedPackageUsers) {
+            mTrackedPackageUsers.clear()
+            mHandedOffPackages.clear()
+        }
         refreshLauncherPackage("connect")
         trackPackage(mLauncherPackage, 0)
         trackPackage(mHomePackage, 0)
@@ -144,7 +205,10 @@ class AaVirtualDisplayAdapter(
                     // on-display app behavior. Re-enable (uncomment) if the AA display regresses.
                     //or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                     or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                    //or (1 shl 8) //DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL
+                    // Anything still on the car display when the session ends is destroyed with it,
+                    // never moved onto the phone screen (teardown removes the tasks first; this
+                    // covers one that appears in between).
+                    or (1 shl 8) //DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL
                     or (1 shl 10) //DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
                     or (1 shl 11) //DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP
                     or (1 shl 12) //DisplayManager.VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
@@ -195,14 +259,71 @@ class AaVirtualDisplayAdapter(
             )
         }
         Instances.iActivityTaskManager.registerTaskStackListener(mTaskStackListener)
-        // When virtual display is created, launch default package first (if configured)
-        if(mLauncherPackage != null) {
-            startDefaultPackage()
-        } else {
-            // If no default package is configured, launch Home package as fallback
-            startHomeLauncher()
+        // Launcher first (LauncherPackage and HomePackage are the same resolved launcher). It sits
+        // underneath, so Back from the auto-launch app or a failed launch shows the launcher, not black.
+        startHomeLauncher()
+        val token = mDisplayId
+        scheduleStartupCheck(token, 0)
+        mAutoLaunchPackage?.let { pkg ->
+            // Posted so it runs after CoreManagerService has built the DisplayWindow for this session.
+            mMainHandler.postDelayed({ launchAutoApp(pkg, token, allowRetry = true) }, AUTO_LAUNCH_DELAY_MS)
         }
         onVirtualDisplayCreated(mDisplayId)
+    }
+
+    /**
+     * Startup guard: if the car display still has no task with a visible activity shortly after the
+     * session starts (launch rejected, rerouted to another display, or never started), relaunch the
+     * launcher. It never acts while any task is on the display, so it cannot override user choices.
+     * Note: it does not detect a task that exists but draws nothing.
+     */
+    private fun scheduleStartupCheck(token: Int, attempt: Int) {
+        mMainHandler.postDelayed({
+            if (mIsDestroying || mDisplayId != token) return@postDelayed
+            val tasks = tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(token) }
+                ?.filter { it.topActivity != null }
+            if (tasks == null) {
+                log(TAG, "startup check skipped: task list unavailable (display=$token)")
+                return@postDelayed
+            }
+            if (tasks.isEmpty()) {
+                val home = mHomePackage
+                if (home == null) {
+                    log(TAG, "startup check: display empty and no launcher package (display=$token)")
+                    return@postDelayed
+                }
+                log(TAG, "startup check: display empty, relaunch launcher (attempt ${attempt + 1}, display=$token)")
+                mHomeTaskId = null
+                startActivity(home, 0)
+                if (attempt + 1 < STARTUP_CHECK_MAX_RELAUNCH) scheduleStartupCheck(token, attempt + 1)
+            } else {
+                log(TAG, "startup check ok: top=${tasks.first().topActivity?.packageName}, tasks=${tasks.size} (display=$token)")
+            }
+        }, STARTUP_CHECK_DELAY_MS)
+    }
+
+    /** Opens the "Launch on connect" app on the car display; verifies it and retries at most once. */
+    private fun launchAutoApp(packageName: String, token: Int, allowRetry: Boolean) {
+        if (mIsDestroying || mDisplayId != token) return
+        val started = startAppOnDisplay(packageName, 0)
+        log(TAG, "autoLaunch: start $packageName on display=$token started=$started retry=${!allowRetry}")
+        mMainHandler.postDelayed({
+            if (mIsDestroying || mDisplayId != token) return@postDelayed
+            val tasks = tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(token) }
+                ?.filter { it.topActivity != null } ?: return@postDelayed
+            val present = tasks.any { it.topActivity?.packageName == packageName || it.baseActivity?.packageName == packageName }
+            if (present) {
+                log(TAG, "autoLaunch ok: $packageName on display=$token")
+                return@postDelayed
+            }
+            // Retry only while nothing but the launcher is on the car screen (the user has not moved on).
+            val onlyLauncher = tasks.all { it.topActivity?.packageName == mHomePackage }
+            if (allowRetry && onlyLauncher) {
+                launchAutoApp(packageName, token, allowRetry = false)
+            } else {
+                log(TAG, "autoLaunch failed: $packageName not on display=$token (onlyLauncher=$onlyLauncher)")
+            }
+        }, STARTUP_CHECK_DELAY_MS)
     }
 
     fun onReconnected(width: Int, height: Int, densityDpi: Int){
@@ -215,22 +336,42 @@ class AaVirtualDisplayAdapter(
 
     fun onDestroy() {
         mIsDestroying = true
+        // Drop pending auto-launch / startup-check callbacks for this session.
+        mMainHandler.removeCallbacksAndMessages(null)
         trackPackage(mLauncherPackage, 0)
         trackPackage(mHomePackage, 0)
+        // Only apps used in this AAPwned session (on the car display) are force-stopped. Never:
+        // AAPwned, the launchers, shared system components, an app the user is looking at on the
+        // phone, or a session app the user moved to the phone (it is now "open on the phone").
         val protectedPackages = linkedSetOf<String>().apply {
             add(BuildConfig.APPLICATION_ID)
             mLauncherPackage?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
             mHomePackage?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-            addAll(getForegroundPackagesOnDisplay(Display.DEFAULT_DISPLAY))
+            tryOrNull { resolveDefaultHomePackage() }?.let { add(it) }
+            addAll(NEVER_FORCE_STOP)
+            addAll(getVisiblePackagesOnDisplay(Display.DEFAULT_DISPLAY))
         }
         tryOrNull { Instances.iActivityTaskManager.unregisterTaskStackListener(mTaskStackListener) }
         tryOrNull {
             val taskInfos = Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId)
+            val onCarNow = linkedSetOf<String>()
             taskInfos.forEach { task ->
                 trackPackageFromTask(task)
+                task.topActivity?.packageName?.let { onCarNow.add(it) }
+                task.baseActivity?.packageName?.let { onCarNow.add(it) }
                 removeTask(task.taskId)
             }
-            mTrackedPackageUsers
+            val sessionPackages = synchronized(mTrackedPackageUsers) {
+                // Handed off to the phone and not back on the car display at the end: leave it.
+                protectedPackages.addAll(mHandedOffPackages.filter { it !in onCarNow })
+                mHandedOffPackages.clear()
+                mTrackedPackageUsers.mapValues { (_, users) -> users.toSet() }.also { mTrackedPackageUsers.clear() }
+            }
+            sessionPackages.keys.filter { !protectedPackages.contains(it) && isPersistentPackage(it) }
+                .forEach { protectedPackages.add(it) }
+            val skipped = sessionPackages.keys.filter { protectedPackages.contains(it) }
+            if (skipped.isNotEmpty()) log(TAG, "onDestroy keep (AAPwned/launcher/system/on phone): ${skipped.joinToString()}")
+            sessionPackages
                 .filterKeys { pkg -> pkg.isNotBlank() && !protectedPackages.contains(pkg) }
                 .forEach { (pkg, userIds) ->
                     userIds.ifEmpty { mutableSetOf(0) }.forEach { userId ->
@@ -242,7 +383,6 @@ class AaVirtualDisplayAdapter(
                         }
                     }
                 }
-            mTrackedPackageUsers.clear()
         }
         tryOrNull {
             if(mDisplayId != Display.INVALID_DISPLAY) {
@@ -268,26 +408,6 @@ class AaVirtualDisplayAdapter(
         mVirtualDisplay.release()
         mDisplayId = Display.INVALID_DISPLAY
         mDensityDpi = 0
-    }
-
-    private fun getForegroundPackagesOnDisplay(displayId: Int): Set<String> {
-        val tasks = try {
-            Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(displayId)
-        } catch (_: Throwable) {
-            emptyList()
-        }
-        if (tasks.isEmpty()) return emptySet()
-        val topMost = tasks.firstOrNull { it.topActivity != null }
-        val packages = linkedSetOf<String>()
-        topMost?.topActivity?.packageName?.let { pkg ->
-            if (pkg.isNotBlank()) packages.add(pkg)
-        }
-        runCatching {
-            topMost?.getObjectAs("baseActivity", ComponentName::class.java) as? ComponentName
-        }.getOrNull()?.packageName?.let { pkg ->
-            if (pkg.isNotBlank()) packages.add(pkg)
-        }
-        return packages
     }
 
     fun onTouch(event: MotionEvent) = injectInputEvent(event)
@@ -379,14 +499,68 @@ class AaVirtualDisplayAdapter(
      * If the app is already running, bring it to front; otherwise start a new instance
      */
     private fun startHomeLauncher(){
-        if(mHomePackage == null) {
+        val home = mHomePackage
+        if(home == null) {
             log(TAG, "startHomeLauncher skipped: no launcher package")
             return
         }
-        if(mHomeTaskId != null){
-            moveTaskToFront(mHomeTaskId!!)
-        } else {
-            startActivity(mHomePackage!!, 0)
+        // Only bring the recorded Home task forward if it is actually on the car display. A stale
+        // id, or a launcher task that lives on the phone display, would otherwise make Home a no-op.
+        val recorded = mHomeTaskId
+        if (recorded != null && isTaskOnDisplay(recorded)) {
+            if (moveTaskToFront(recorded)) return
+        }
+        // A launcher task already on the car display under a different id: reuse it.
+        val existing = findTaskOnDisplay(home)
+        if (existing != null) {
+            mHomeTaskId = existing
+            if (moveTaskToFront(existing)) return
+        }
+        mHomeTaskId = null
+        startActivity(home, 0)
+    }
+
+    private fun childTaskIds(taskInfo: Any): IntArray? =
+        runCatching { taskInfo.javaClass.getField("childTaskIds").get(taskInfo) as? IntArray }.getOrNull()
+
+    private fun isTaskOnDisplay(taskId: Int): Boolean {
+        val tasks = tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId) } ?: return false
+        return tasks.any { it.taskId == taskId || childTaskIds(it)?.contains(taskId) == true }
+    }
+
+    private fun findTaskOnDisplay(packageName: String): Int? {
+        val tasks = tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId) } ?: return null
+        return tasks.firstOrNull { it.topActivity?.packageName == packageName || it.baseActivity?.packageName == packageName }?.taskId
+    }
+
+    /**
+     * Starts a regular app on the car display the way a home screen does: its MAIN/LAUNCHER launch
+     * intent (not the launcher-style ACTION_VIEW intent used for the Home launcher).
+     */
+    private fun startAppOnDisplay(packageName: String, userId: Int): Boolean {
+        try {
+            if (mDisplayId == Display.INVALID_DISPLAY) return false
+            val launchIntent = Instances.packageManager.getLaunchIntentForPackage(packageName) ?: run {
+                log(TAG, "autoLaunch: no launch intent for $packageName")
+                return false
+            }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            log(TAG, "startAppOnDisplay: ${launchIntent.component} on display=$mDisplayId user=$userId")
+            context.invokeMethod(
+                "startActivityAsUser",
+                args(
+                    launchIntent,
+                    ActivityOptions.makeBasic().apply {
+                        launchDisplayId = mDisplayId
+                        this.invokeMethod("setCallerDisplayId", args(mDisplayId), argTypes(Integer.TYPE))
+                    }.toBundle(),
+                    UserHandle::class.java.newInstance(args(userId), argTypes(Integer.TYPE))
+                ), argTypes(Intent::class.java, Bundle::class.java, UserHandle::class.java)
+            )
+            return true
+        } catch (e: Throwable) {
+            log(TAG, "startAppOnDisplay error: $packageName", e)
+            return false
         }
     }
 
@@ -449,6 +623,19 @@ class AaVirtualDisplayAdapter(
         }
         mLauncherPackage = resolved
         mHomePackage = resolved
+
+        // "Launch on connect": any launchable app other than AAPwned, the launcher, or the device home.
+        val autoConfigured = AADisplayConfig.AutoLaunchPackage.get(config)?.trim()?.takeIf { it.isNotEmpty() }
+        val autoResolved = autoConfigured?.takeIf { pkg ->
+            pkg != resolved &&
+                pkg != BuildConfig.APPLICATION_ID &&
+                pkg != resolveDefaultHomePackage() &&
+                tryOrNull { Instances.packageManager.getLaunchIntentForPackage(pkg) } != null
+        }
+        if (mAutoLaunchPackage != autoResolved || (autoConfigured != null && autoResolved == null)) {
+            log(TAG, "autoLaunch[$reason]: configured=${autoConfigured.orEmpty()}, resolved=${autoResolved ?: "none"}")
+        }
+        mAutoLaunchPackage = autoResolved
     }
 
     private fun resolveLauncherPackage(configured: String?): String? {
@@ -543,6 +730,12 @@ class AaVirtualDisplayAdapter(
 
     fun moveTaskId(taskId: Int, isVirtualDisplay: Boolean): Boolean {
         if(mDisplayId == Display.INVALID_DISPLAY) return false
+        if (!isVirtualDisplay) {
+            // Moving a car-screen task to the phone hands its app over to the phone.
+            tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId) }
+                ?.firstOrNull { it.taskId == taskId || childTaskIds(it)?.contains(taskId) == true }
+                ?.let { markHandedOff(packagesOfTask(it)) }
+        }
         try {
             Instances.iActivityTaskManager.moveRootTaskToDisplay(taskId, if(isVirtualDisplay) mDisplayId else 0)
         } catch (e: Throwable){
@@ -681,9 +874,58 @@ class AaVirtualDisplayAdapter(
         )
     }
 
+    // Task-stack callbacks arrive on a system_server worker thread; teardown runs on main.
     private fun trackPackage(packageName: String?, userId: Int = 0) {
         val pkg = packageName?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        mTrackedPackageUsers.getOrPut(pkg) { linkedSetOf() }.add(userId)
+        synchronized(mTrackedPackageUsers) {
+            mTrackedPackageUsers.getOrPut(pkg) { linkedSetOf() }.add(userId)
+        }
+    }
+
+    // Persistent system apps (telephony, system UI and similar) are never session apps.
+    private fun isPersistentPackage(pkg: String): Boolean = runCatching {
+        (Instances.packageManager.getApplicationInfo(pkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_PERSISTENT) != 0
+    }.getOrDefault(false)
+
+    /** Records the session packages of a car-display task the user is moving to the phone. */
+    private fun markHandedOff(packages: Collection<String>) {
+        if (packages.isEmpty()) return
+        synchronized(mTrackedPackageUsers) {
+            packages.filter { mTrackedPackageUsers.containsKey(it) }.forEach { mHandedOffPackages.add(it) }
+        }
+    }
+
+    private fun packagesOfTask(task: Any): Set<String> {
+        val packages = linkedSetOf<String>()
+        runCatching { task.getObjectAs("topActivity", ComponentName::class.java) as? ComponentName }.getOrNull()?.packageName?.let { packages.add(it) }
+        runCatching { task.getObjectAs("baseActivity", ComponentName::class.java) as? ComponentName }.getOrNull()?.packageName?.let { packages.add(it) }
+        return packages
+    }
+
+    private fun taskDisplayId(taskInfo: Any): Int =
+        runCatching { taskInfo.javaClass.getField("displayId").getInt(taskInfo) }.getOrDefault(Display.INVALID_DISPLAY)
+
+    /**
+     * Packages the user is looking at on [displayId] right now (visible tasks). At teardown, a
+     * session app that was moved to the phone and is in use there is left alone. A background task
+     * on the phone does not protect it: the user asked for session apps (e.g. YouTube watched on
+     * the car screen) to be stopped. With the phone locked after car-off nothing is visible.
+     * Falls back to the top task if TaskInfo.isVisible cannot be read.
+     */
+    private fun getVisiblePackagesOnDisplay(displayId: Int): Set<String> {
+        val tasks = tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(displayId) } ?: return emptySet()
+        val visibleField = runCatching { tasks.firstOrNull()?.javaClass?.getField("isVisible") }.getOrNull()
+        val shown = if (visibleField != null) {
+            tasks.filter { task -> runCatching { visibleField.getBoolean(task) }.getOrDefault(false) }
+        } else {
+            listOfNotNull(tasks.firstOrNull { it.topActivity != null })
+        }
+        val packages = linkedSetOf<String>()
+        shown.forEach { task ->
+            task.topActivity?.packageName?.takeIf { it.isNotBlank() }?.let { packages.add(it) }
+            task.baseActivity?.packageName?.takeIf { it.isNotBlank() }?.let { packages.add(it) }
+        }
+        return packages
     }
 
     private fun trackPackageFromTask(taskInfo: Any) {
@@ -775,15 +1017,27 @@ class AaVirtualDisplayAdapter(
         override fun onActivityRestartAttempt(task: ActivityManager.RunningTaskInfo?, homeTaskVisible: Boolean, clearedTask: Boolean, wasVisible: Boolean) {}
         override fun onActivityForcedResizable(packageName: String?, taskId: Int, reason: Int) {}
         override fun onActivityDismissingDockedTask() {}
-        override fun onActivityLaunchOnSecondaryDisplayFailed(taskInfo: ActivityManager.RunningTaskInfo?, requestedDisplayId: Int) {}
-        override fun onActivityLaunchOnSecondaryDisplayRerouted(taskInfo: ActivityManager.RunningTaskInfo?, requestedDisplayId: Int) {}
+        override fun onActivityLaunchOnSecondaryDisplayFailed(taskInfo: ActivityManager.RunningTaskInfo?, requestedDisplayId: Int) {
+            if (requestedDisplayId == mDisplayId) {
+                log(TAG, "launch on car display FAILED: ${taskInfo?.topActivity ?: taskInfo?.baseActivity} (display=$requestedDisplayId)")
+            }
+        }
+        override fun onActivityLaunchOnSecondaryDisplayRerouted(taskInfo: ActivityManager.RunningTaskInfo?, requestedDisplayId: Int) {
+            if (requestedDisplayId == mDisplayId) {
+                log(TAG, "launch on car display REROUTED: ${taskInfo?.topActivity ?: taskInfo?.baseActivity} (display=$requestedDisplayId)")
+            }
+        }
         /**
          * Called when a new task is created
          * Record task IDs for Home package and default launch package
          */
         override fun onTaskCreated(taskId: Int, componentName: ComponentName?) {
+            // This fires for tasks created on ANY display, so it must not feed the teardown
+            // force-stop list (that used to kill every app opened on the phone during a drive).
+            // Session apps are recorded from the car display only: onTaskMovedToFront,
+            // onTaskDescriptionChanged, onTaskDisplayChanged and the teardown snapshot (a launch is
+            // recorded once it actually shows on the car display, not when it is requested).
             val packageName = componentName?.packageName ?: return
-            trackPackage(packageName, 0)
             if(packageName == mHomePackage) {
                 mHomeTaskId = taskId
             } else if(packageName == mLauncherPackage) {
@@ -811,15 +1065,38 @@ class AaVirtualDisplayAdapter(
                 mLauncherPackageTaskId = null
             }
         }
-        override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo) {}
-        override fun onTaskDescriptionChanged(taskInfo: ActivityManager.RunningTaskInfo) {}
+        override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo) {
+            // Every app shown on the car display comes to the front there at least once.
+            if (!mIsDestroying && mDisplayId != Display.INVALID_DISPLAY && taskDisplayId(taskInfo) == mDisplayId) {
+                trackPackageFromTask(taskInfo)
+            }
+        }
+        override fun onTaskDescriptionChanged(taskInfo: ActivityManager.RunningTaskInfo) {
+            // Fires as each new activity sets its task description, which also catches an app that
+            // opened inside another app's task on the car display and closed again before teardown.
+            if (!mIsDestroying && mDisplayId != Display.INVALID_DISPLAY && taskDisplayId(taskInfo) == mDisplayId) {
+                trackPackageFromTask(taskInfo)
+            }
+        }
         override fun onActivityRequestedOrientationChanged(taskId: Int, requestedOrientation: Int) {}
         override fun onTaskRemovalStarted(taskInfo: ActivityManager.RunningTaskInfo?) {}
         override fun onTaskProfileLocked(taskInfo: ActivityManager.RunningTaskInfo?) {}
         override fun onTaskProfileLocked(taskInfo: ActivityManager.RunningTaskInfo?, userId: Int) {}
         override fun onTaskSnapshotChanged(taskId: Int, snapshot: TaskSnapshot?) {}
         override fun onBackPressedOnTaskRoot(taskInfo: ActivityManager.RunningTaskInfo?) {}
-        override fun onTaskDisplayChanged(taskId: Int, newDisplayId: Int) {}
+        override fun onTaskDisplayChanged(taskId: Int, newDisplayId: Int) {
+            if (mIsDestroying || mDisplayId == Display.INVALID_DISPLAY) return
+            val task = tryOrNull { Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(newDisplayId) }
+                ?.firstOrNull { it.taskId == taskId || childTaskIds(it)?.contains(taskId) == true } ?: return
+            if (newDisplayId == mDisplayId) {
+                // A phone app moved onto the car display (recent-task panel) joins the session.
+                trackPackageFromTask(task)
+                synchronized(mTrackedPackageUsers) { mHandedOffPackages.removeAll(packagesOfTask(task)) }
+            } else if (newDisplayId == Display.DEFAULT_DISPLAY) {
+                // A session app moved to the phone is now open on the phone: do not stop it later.
+                markHandedOff(packagesOfTask(task))
+            }
+        }
         override fun onRecentTaskListUpdated() {}
         override fun onRecentTaskRemovedForAddTask(taskId: Int) {}
         override fun onRecentTaskListFrozenChanged(frozen: Boolean) {}

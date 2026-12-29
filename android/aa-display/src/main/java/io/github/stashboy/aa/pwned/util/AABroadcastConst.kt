@@ -6,5 +6,7 @@ interface AABroadcastConst {
         val ACTION_STEERING_WHEEL_CONTROL = "aa.display.action.STEERING_WHEEL_CONTROL"
         val EXTRA_ACTION = "aa.display.extra.ACTION"
         val EXTRA_TYPE = "aa.display.extra.TYPE"
+        // Android Auto -> AAPwned (explicit, to service.CarLaunchReceiver): open the car screen.
+        val ACTION_AUTO_OPEN = "io.github.stashboy.aa.pwned.action.AUTO_OPEN"
     }
 }

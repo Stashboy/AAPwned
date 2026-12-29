@@ -8,6 +8,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- "Launch on connect" app picker lists apps with a launcher icon. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -62,6 +67,13 @@
                 <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION_OEM" />
             </intent-filter>
         </service>
+        <!-- Auto Open: Android Auto sends one explicit broadcast per car session. Exported so
+             Android Auto can reach it; it has no intent filter and checks the sender on API 34+. -->
+        <receiver
+            android:name=".service.CarLaunchReceiver"
+            android:enabled="true"
+            android:exported="true"
+            tools:ignore="ExportedReceiver" />
         <service
             android:name=".service.ShellManagerService"
             android:enabled="true"
