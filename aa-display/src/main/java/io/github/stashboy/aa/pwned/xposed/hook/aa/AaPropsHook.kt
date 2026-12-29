@@ -29,6 +29,15 @@ object AaPropsHook: AaHook() {
     private lateinit var method: Method
     private lateinit var stringFields: List<Field>
 
+    // Since AA 18.2 the anchored method is the flag's cache-miss loader, ez(holder, Context): it
+    // stores the real value in the holder and later reads take a fast path that never calls it.
+    // Writing the override through the holder's only void(Object) setter keeps it in effect for
+    // those fast-path reads. Optional: absent on 18.1 (no-arg getter), where the hook already ran
+    // on every read.
+    private var cacheHolderType: Class<*>? = null
+    private var cacheSetter: Method? = null
+    private val cacheWriteLogged = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
     override fun isSupportProcess(processName: String): Boolean {
         return true
     }
@@ -54,7 +63,7 @@ object AaPropsHook: AaHook() {
         }
         val methodDatas = classes[0].getMethods().findMethod(FindMethod().matcher(methodMatcher))
         if (methodDatas.isEmpty() || methodDatas.size > 1) {
-            throw NoSuchMethodException("AaPropsHook: not found props method: ${classes.size}")
+            throw NoSuchMethodException("AaPropsHook: not found props method: ${methodDatas.size}")
         }
         val methodData = methodDatas[0]
         val clazz = loadClass(methodData.className)
@@ -66,6 +75,37 @@ object AaPropsHook: AaHook() {
         method = findMethod(clazz) {
             name == methodData.methodName
         }
+        resolveCacheSetter(method)
+    }
+
+    private fun resolveCacheSetter(loader: Method) {
+        runCatching {
+            val holderType = loader.parameterTypes.firstOrNull()
+            if (holderType == null || holderType.isPrimitive) {
+                log(tagName, "flag cache write not needed: ${loader.name} takes no holder (per-read getter)")
+                return
+            }
+            val setters = holderType.declaredMethods.filter { m ->
+                m.returnType == Void.TYPE && m.parameterTypes.size == 1 && m.parameterTypes[0] == Any::class.java
+            }
+            if (setters.size != 1) {
+                log(tagName, "flag cache write unavailable: ${setters.size} void(Object) setters on ${holderType.name}")
+                return
+            }
+            setters[0].isAccessible = true
+            cacheHolderType = holderType
+            cacheSetter = setters[0]
+            log(tagName, "flag cache write armed: ${holderType.name}#${setters[0].name}(Object)")
+        }.onFailure { e -> log(tagName, "flag cache write resolve failed", e) }
+    }
+
+    private fun writeFlagCache(args: Array<Any?>, key: String, value: Any) {
+        val setter = cacheSetter ?: return
+        val holder = args.getOrNull(0) ?: return
+        if (cacheHolderType?.isInstance(holder) != true) return
+        runCatching { setter.invoke(holder, value) }
+            .onSuccess { if (cacheWriteLogged.add(key)) log(tagName, "flag cache write ok: $key") }
+            .onFailure { e -> if (cacheWriteLogged.add("!$key")) log(tagName, "flag cache write failed: $key", e) }
     }
 
     override fun hook(config: SharedPreferences?, lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -78,8 +118,16 @@ object AaPropsHook: AaHook() {
         if (props.isEmpty) {
             return
         }
+        if (!::method.isInitialized || !::stringFields.isInitialized) {
+            log(tagName, "gearhead flag overrides configured but the flag loader was not resolved; overrides disabled")
+            return
+        }
         val propKeys = props.keys.mapNotNull { it as? String }.toSet()
-        val keyValue = HashMap<String, Any?>(props.size, 1f)
+        // Several Android Auto threads load different flags at once; a plain HashMap can throw
+        // ConcurrentModificationException from computeIfAbsent and drop an override (which on 18.2
+        // then stays dropped behind the flag cache).
+        // ConcurrentHashMap never stores a null result (the proto branch), which matches the old behavior.
+        val keyValue = java.util.concurrent.ConcurrentHashMap<String, Any?>(props.size)
         method.hookAfter { param ->
             val thisObject = param.thisObject
             val groupAndKey = resolveGroupAndKey(thisObject, propKeys) ?: return@hookAfter
@@ -100,6 +148,7 @@ object AaPropsHook: AaHook() {
                         java.lang.Boolean::class.java, Boolean::class.java -> value.toBoolean()
                         java.lang.Long::class.java, Long::class.java -> value.toLong()
                         Integer::class.java, Int::class.java -> value.toInt()
+                        java.lang.Double::class.java, Double::class.java -> value.toDouble()
                         else -> {
                             val result = param.result
                             value.split(",").forEach { item ->
@@ -125,6 +174,7 @@ object AaPropsHook: AaHook() {
             }
             if (value != null) {
                 param.result = value
+                writeFlagCache(param.args, key, value)
             }
         }
     }

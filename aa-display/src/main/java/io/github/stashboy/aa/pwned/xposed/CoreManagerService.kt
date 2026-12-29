@@ -38,16 +38,28 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
                 systemContextHost = value.createContext(value.params ?: ContextParams.Builder().build())
             }
 
-        val config: XSharedPreferences? by lazy {
-            XSharedPreferences(BuildConfig.APPLICATION_ID, AADisplayConfig.ConfigName).let { config ->
-                if(!config.file.canRead()) {
-                    log(TAG, "config unreadable: ${config.file}; using defaults")
-                    null
-                } else {
-                    config
-                }
-            }
+        // Created in systemReady(), while the boot-time module APK still exists: XSharedPreferences
+        // resolves the prefs file path in its constructor by parsing the module APK. A module update
+        // installed without a reboot deletes that APK, so a first construction after it would fall
+        // back to an unreadable legacy path and system_server would run on default settings.
+        // reload() later re-reads the already resolved file.
+        private val configPrefs: XSharedPreferences by lazy {
+            XSharedPreferences(BuildConfig.APPLICATION_ID, AADisplayConfig.ConfigName)
         }
+        @Volatile private var configUnreadableLogged = false
+        val config: XSharedPreferences?
+            get() {
+                val prefs = configPrefs
+                if (prefs.file.canRead()) {
+                    configUnreadableLogged = false
+                    return prefs
+                }
+                if (!configUnreadableLogged) {
+                    configUnreadableLogged = true
+                    log(TAG, "config unreadable: ${prefs.file}; using defaults")
+                }
+                return null
+            }
 
         private var mDisplayWindow: DisplayWindow? = null
         private var mAaVirtualDisplayAdapter: AaVirtualDisplayAdapter? = null
@@ -138,6 +150,12 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
 
             TipUtil.init(systemContext, "[AADisplay] ")
             Instances.init(systemContext)
+            // Pin the module's resources so the floating controller keeps inflating after module
+            // updates installed without a reboot. See ModuleAssets.
+            ModuleAssets.pinForSystemServer(systemContext)
+            // Resolve the module config path now, while the boot-time APK exists (see configPrefs).
+            runCatching { log(TAG, "config path resolved at boot: ${configPrefs.file} (readable=${configPrefs.file.canRead()})") }
+                .onFailure { e -> log(TAG, "config path resolve at boot failed", e) }
 
 //            runIO {
 //                try{
@@ -200,7 +218,9 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     }
 
     override fun getBuildTime(): Long {
-        return BuildConfig.BUILD_TIME
+        // Reports the system_server code version, not the build time, so app-only updates do
+        // not show "Need Reboot". See SystemServiceVersion.
+        return SystemServiceVersion.VERSION
     }
 
     override fun onCreateDisplay(width: Int, height: Int, densityDpi: Int, surface: Surface?, listener: IVirtualDisplayCreatedListener){

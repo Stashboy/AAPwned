@@ -376,7 +376,9 @@ class DisplayWindow(
         toggleDisplayPower(true)
         mDestroyJob?.cancelAndJoin()
 
-        if(mDelayDestroyTime == 0){
+        // Without a controller window (e.g. inflation failed) there is no countdown UI to finish
+        // the delayed teardown, so tear down now instead of leaving the virtual display alive.
+        if(mDelayDestroyTime == 0 || mControllerBinding == null){
             close()
             onDestroySucceed()
             return

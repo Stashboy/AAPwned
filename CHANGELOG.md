@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.23.19 (2026-12-29)
+
+### Fixed
+- **Android Auto DPI hook (`AndroidAutoDpi`) works again.** It had been dead since 0.23.18. R8 merged
+  the real `DisplayParams` constructor into its synthetic default-arguments constructor, which is now
+  the only candidate, and 0.23.18 required a non-synthetic one. The hook now prefers a real
+  constructor and otherwise binds the unique synthetic one, clearing its default-mask bit for the
+  density argument so the override is not replaced by the default. `DisplayParams` and `CarDisplay`
+  now resolve independently.
+- **Android Auto flag overrides persist on AA 18.2.** The anchored method became the flag's cache-miss
+  loader, so scalar overrides applied once and then reverted. The override is now also written into
+  the flag's own cache through its holder's setter. `Double` flags are now supported. The override
+  map is now a `ConcurrentHashMap`, so concurrent first reads cannot drop an override.
+- **Floating controller survives module updates without a reboot.** system_server inflated the
+  phone-side controller from the module APK path recorded at boot, which `install -r` deletes, so
+  the window failed ("new window failed") and car-off teardown stalled. At systemReady the boot-time
+  APK is now copied to `/data/system/aapwned/module-resources.apk`, and system_server loads its
+  module resources from that copy (`ModuleAssets`). If the controller window is missing, car-off
+  now tears down immediately.
+- **system_server keeps the user's settings after a no-reboot update.** Its `XSharedPreferences`
+  was first built at the first display session, and it resolves the prefs path by parsing the module
+  APK. After an update deleted the boot-time APK, that fell back to an unreadable path and
+  system_server ran on defaults (e.g. a 180 s teardown delay instead of the configured value). The
+  prefs path is now resolved at boot.
+
+### Changed
+- **Status check no longer demands a reboot after app-side updates.** The system service now reports
+  `SystemServiceVersion.VERSION` instead of its build time. Bump that value only when code that runs
+  in system_server changes. Gearhead-only updates reload by force-stopping Android Auto, the way a
+  Play Store update does.
+- AaUiHook: a `LayoutInfo` miss disables only the layout override. AaSignatureHook: guarded install.
+- Version updated to `versionName` `0.23#18.2-r1`, `versionCode` `3038`.
+
 ## 0.23.18 (2026-12-14)
 
 ### Fixed

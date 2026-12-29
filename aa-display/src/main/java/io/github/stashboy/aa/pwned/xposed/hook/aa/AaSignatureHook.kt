@@ -60,6 +60,10 @@ object AaSignatureHook: AaHook() {
         }
     }
     override fun hook(config: SharedPreferences?, lpparam: XC_LoadPackage.LoadPackageParam) {
+        if (!::method.isInitialized) {
+            log(tagName, "signature check not resolved; hook not installed")
+            return
+        }
         method.hookAfter { param ->
             if((param.args[0] as String) == BuildConfig.APPLICATION_ID){
                 param.result = true

@@ -25,6 +25,7 @@ import com.topjohnwu.superuser.Shell
 import io.github.duzhaokun123.template.bases.BaseActivity
 import io.github.stashboy.aa.pwned.BuildConfig
 import io.github.stashboy.aa.pwned.CoreApi
+import io.github.stashboy.aa.pwned.xposed.SystemServiceVersion
 import io.github.stashboy.aa.pwned.R
 import io.github.stashboy.aa.pwned.databinding.ActivityMainBinding
 import io.github.stashboy.aa.pwned.util.AADisplayConfig
@@ -87,8 +88,11 @@ class MainActivity :
 
     @SuppressLint("SetTextI18n")
     override fun initData() {
+        // The system service reports SystemServiceVersion.VERSION (0 when the hook is not live).
+        // Only a mismatch there needs a reboot; app-side updates reload by force-stopping
+        // Android Auto, like a Play Store update.
         val buildTime = CoreApi.buildTime
-        Log.d(TAG, "buildtime: $buildTime ${BuildConfig.BUILD_TIME}")
+        Log.d(TAG, "system service version: $buildTime, expected ${SystemServiceVersion.VERSION}")
         when (buildTime) {
             0L -> {
                 baseBinding.ivIcon.setImageResource(R.drawable.ic_error_outline_24)
@@ -103,10 +107,16 @@ class MainActivity :
                 baseBinding.tvVersion.setTextColor(colorOnError)
             }
 
-            BuildConfig.BUILD_TIME -> {
+            SystemServiceVersion.VERSION -> {
                 baseBinding.ivIcon.setImageResource(R.drawable.ic_round_check_circle_24)
                 baseBinding.tvActive.setText(R.string.activated)
-                baseBinding.tvVersion.text = CoreApi.versionName
+                val systemVersionName = CoreApi.versionName
+                baseBinding.tvVersion.text =
+                    if (systemVersionName.isNullOrEmpty() || systemVersionName == BuildConfig.VERSION_NAME) {
+                        BuildConfig.VERSION_NAME
+                    } else {
+                        "${BuildConfig.VERSION_NAME}\nsystem service: $systemVersionName"
+                    }
             }
 
             else -> {

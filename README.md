@@ -27,8 +27,8 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
 
 ## Version
 
-- Current module version: `0.23#17.8-r20` (Android Auto target 17.8 / 17.9)
-- See [CHANGELOG.md](CHANGELOG.md) and the latest release notes (e.g. `RELEASE_NOTES_v0.23.16.md`).
+- Current module version: `0.23#18.2-r1` (Android Auto target 18.2)
+- See [CHANGELOG.md](CHANGELOG.md) and the latest release notes (e.g. `RELEASE_NOTES_v0.23.19.md`).
 
 ## Requirements
 
@@ -50,6 +50,25 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
     - Disable Waze on Android Auto — keeps Waze's map on the phone while connected instead of
       auto-projecting to the car (Waze still opens on the car if you launch it there). Entirely
       Android Auto-side; no Waze changes required.
+
+The reboot in step 3 is needed only once, when the System Framework part is first enabled.
+
+## Updating (no reboot)
+
+Updates install the way a Play Store update does:
+
+1. Install the new APK over the existing one.
+2. Force-stop **Android Auto**: Settings → Apps → Android Auto → Force stop.
+3. Force-stop AAPwned too.
+4. Reconnect the car.
+
+Android Auto updates need nothing at all. Android Auto restarts after it updates, and AAPwned resolves its hooks again on the next connection.
+
+A reboot is needed only when a release says it changed the **system service** part. That part includes the phone's floating controller and kill switch. The status screen then shows "Need Reboot".
+- The Android Auto hooks still update right away.
+- Reboot before your next drive so the new system service and floating controller load.
+
+Since 0.23.19, the system service keeps its own copy of AAPwned's resources from boot. That means updates that don't change the system service no longer break the floating controller. The copy is at `/data/system/aapwned/module-resources.apk` and is refreshed on every boot. After uninstalling AAPwned you can delete that folder with root.
 
 ## Build
 

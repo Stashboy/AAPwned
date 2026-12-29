@@ -38,6 +38,7 @@ import com.github.kyuubiran.ezxhelper.init.EzXHelperInit;
 import java.util.Objects;
 
 import io.github.stashboy.aa.pwned.R;
+import io.github.stashboy.aa.pwned.xposed.ModuleAssets;
 import io.github.qauxv.util.SavedInstanceStatePatchedClassReferencer;
 
 /**
@@ -69,7 +70,11 @@ public class CommonContextWrapper extends ContextThemeWrapper {
         if (configuration != null) {
             mOverrideResources = base.createConfigurationContext(configuration).getResources();
         }
-        EzXHelperInit.INSTANCE.addModuleAssetPath(getResources());
+        // In system_server, load module resources from the copy pinned at boot, which survives
+        // module updates. Everywhere else, use the module path recorded at process start.
+        if (!ModuleAssets.addPinnedAssetPath(getResources())) {
+            EzXHelperInit.INSTANCE.addModuleAssetPath(getResources());
+        }
     }
 
     private ClassLoader mXref = null;

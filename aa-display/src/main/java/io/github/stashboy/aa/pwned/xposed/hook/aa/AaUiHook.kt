@@ -70,10 +70,14 @@ object AaUiHook: AaHook() {
                 }
             }
         }
-        if (classes.isEmpty() || classes.size > 1) {
-            throw NoSuchMethodException("AaUiHook: not found LayoutInfo class：${classes.size}")
-        }
-        layoutInfoConstructor = resolveLayoutInfoConstructor(classes[0].name)
+        // A LayoutInfo miss disables only the layout override; the facet-bar swap and the
+        // click/radius hooks resolve independently below.
+        runCatching {
+            if (classes.isEmpty() || classes.size > 1) {
+                throw NoSuchMethodException("AaUiHook: not found LayoutInfo class：${classes.size}")
+            }
+            layoutInfoConstructor = resolveLayoutInfoConstructor(classes[0].name)
+        }.onFailure { e -> log(tagName, "LayoutInfo not resolved; layout override disabled", e) }
 
         resLayoutGhFacetBarId = InitFields.appContext.resources.getIdentifier("gh_coolwalk_vertical_facet_bar", "layout", InitFields.appContext.packageName)
         resIdStatusBarId = getIdByName("status_bar")
@@ -84,11 +88,12 @@ object AaUiHook: AaHook() {
         resLayoutLeftResourceId = InitFields.appContext.resources.getIdentifier("sys_ui_layout_canonical_vertical_rail_lhd", "layout", InitFields.appContext.packageName)
         resLayoutRightResourceId = InitFields.appContext.resources.getIdentifier("sys_ui_layout_canonical_vertical_rail_rhd", "layout", InitFields.appContext.packageName)
 
-        canHookLayout = resLayoutLeftResourceId != 0 && resLayoutRightResourceId != 0
+        canHookLayout = ::layoutInfoConstructor.isInitialized &&
+            resLayoutLeftResourceId != 0 && resLayoutRightResourceId != 0
         if (!canHookLayout) {
             log(
                 tagName,
-                "AaUiHook: skip layout override, missing canonical layout resources: lhd=$resLayoutLeftResourceId, rhd=$resLayoutRightResourceId"
+                "AaUiHook: skip layout override: layoutInfo=${::layoutInfoConstructor.isInitialized}, lhd=$resLayoutLeftResourceId, rhd=$resLayoutRightResourceId"
             )
         }
         // Surgical mic->Home swap only needs the facet-bar layout + the assistant (mic) container.
