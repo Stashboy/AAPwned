@@ -28,7 +28,8 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
 ## Version
 
 - Current module version: `0.23#18.2-r1` (Android Auto target 18.2)
-- See [CHANGELOG.md](CHANGELOG.md) and the latest release notes (e.g. `RELEASE_NOTES_v0.23.19.md`).
+- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.19.md).
+  Older release notes are in [docs/release-notes](docs/release-notes).
 
 ## Requirements
 
@@ -72,7 +73,10 @@ Since 0.23.19, the system service keeps its own copy of AAPwned's resources from
 
 ## Build
 
+The Gradle project is in the `android` folder (open that folder in Android Studio).
+
 ```bash
+cd android
 ./gradlew :aa-display:assembleDebug
 ./gradlew :aa-display:assembleRelease
 ```
