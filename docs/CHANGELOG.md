@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.23.20 (2026-12-29)
+
+### Added
+- **Launch on connect (optional).** A new setting opens a chosen app (for example a map) on top of
+  the Home Launcher each time a new car-screen session starts. Home and Back still go to the
+  launcher. It uses the app's normal launch intent, verifies the app opened after 2 s, and retries
+  once only while nothing but the launcher is on the car screen. Off (None) by default, so
+  connect behavior is unchanged unless it is set. Requested in issue #1; idea from AADisplay-Beta.
+- **Startup guard.** If the car screen still has no task 2 s after a session starts (launch
+  rejected or rerouted), the launcher is relaunched (at most twice). Launches that fail or get
+  rerouted off the car display are now logged.
+
+### Fixed
+- **Auto Open works again.** Since AA 17.8 it connected to the car from inside Android Auto, where
+  the car SDK cannot load its own classes (`com.google.android.gms.car.Version`), so it always
+  failed. Android Auto now sends one request per car connection to AAPwned's new
+  `CarLaunchReceiver`, which connects from AAPwned's own process, checks that the car screen
+  opened and retries briefly. The setting is read on every connection, so changing it no longer
+  needs Android Auto restarted. It fires once per connection (the first car rail attached after
+  none for 5 s), so it never pulls you back after you leave AAPwned, after the X kill switch, or
+  when Android Auto rebuilds its rail mid-session. ProGuard now keeps the bundled car SDK, which
+  release builds need for `Car.createCar`. Approach adapted from sangas's AAPwned fork.
+- **Teardown force-stopped your phone apps.** Every app opened anywhere on the phone during a drive
+  (mail, chat, Settings, even Android Auto) was force-stopped when the session ended, so
+  they lost notifications until reopened. Only apps used on the car screen during the AAPwned
+  session are force-stopped now. Never: one you are looking at on the phone, one you moved from
+  the car screen to the phone, shared system components (Play services, Play Store, permission,
+  chooser, installer and file-picker UIs), persistent system apps, or the phone's home launcher.
+- **Car-off teardown sometimes never finished.** The countdown counted only awake time and
+  teardown dropped the session's wake lock, so with the phone locked after car-off it froze for as
+  long as the phone slept. It now holds a wake lock for the countdown and counts real time.
+  Teardown also starts if AAPwned's app process dies mid-session, a teardown requested while a
+  session is still starting is no longer dropped, and the countdown can no longer be armed by a
+  superseded request.
+- **X after car-off cancelled the teardown for good.** X during a countdown started by the car
+  going away now ends the session immediately. X during a countdown you started with X still
+  cancels it, as before.
+- **Countdown hidden.** When teardown starts, the toolbar now leaves the mirror view and expands
+  from the edge handle so the countdown is visible. The handle is re-docked after rotation, so it
+  can no longer end up off-screen. A second teardown request keeps the running countdown's
+  deadline instead of restarting it.
+- **system_server hardening.** Calls into a car screen that already died no longer throw inside
+  system_server, and a session whose car screen died while it was being created is torn down.
+- **Leftovers on the phone screen.** Anything still on the car display when the session ends is
+  now destroyed with the display instead of being moved to the phone.
+- **Home could do nothing.** Home brought a recorded launcher task to the front even when that task
+  was stale or sat on the phone's display. It now does so only if the task is on the car display;
+  otherwise it reuses a launcher task found there, or relaunches the launcher.
+
+### Changed
+- The "Default Launch Package" setting is now labelled **Home Launcher** (same saved key).
+- Teardown logs why it started, the countdown, cancellations, and which apps were kept.
+- `SystemServiceVersion` 1 → 3 (system_server code changed): this release needs one reboot.
+- Version updated to `versionName` `0.23#18.2-r2`, `versionCode` `3039`.
+
 ## 0.23.19 (2026-12-29)
 
 ### Fixed
