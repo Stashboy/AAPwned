@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.23.21 (2026-12-30)
+
+### Added
+- **AA Background.** A new setting sets the native Android Auto home background (the one tied to the
+  device launcher, not AAPwned's own virtual-display launcher) to a solid color or a gallery image,
+  on the car screen only. The phone wallpaper is left untouched. Three modes: Device (default, no
+  change), Solid color (hex, with a live swatch), and Image (a photo picked from the gallery, stored
+  as base64 in config). Implemented by injecting our `CarIcon` into the launcher
+  `GridWrapperTemplate.backgroundImage` field at construction when `isLauncher` is true — the Coolwalk
+  launcher leaves that field null and draws the phone wallpaper on a surface behind the grid, and its
+  getter is inlined, so the field is set directly. Host-agnostic (classic and Compose launcher hosts)
+  and launcher-only; a secondary hook covers the large-display backdrop CarWindow. Runs in the
+  gearhead processes only; no system_server change.
+
+### Changed
+- **App icon** is now black and white instead of purple.
+- **In-app theme** is a dark monochrome theme (black background, grey cards) in place of the purple
+  theme, including the legacy raster launcher icons.
+
 ## 0.23.20 (2026-12-29)
 
 ### Added
