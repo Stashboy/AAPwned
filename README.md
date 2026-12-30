@@ -27,8 +27,8 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
 
 ## Version
 
-- Current module version: `0.23#18.2-r2` (Android Auto target 18.2)
-- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.20.md).
+- Current module version: `0.23#18.2-r3` (Android Auto target 18.2)
+- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.21.md).
   Older release notes are in [docs/release-notes](docs/release-notes).
 
 ## Requirements
