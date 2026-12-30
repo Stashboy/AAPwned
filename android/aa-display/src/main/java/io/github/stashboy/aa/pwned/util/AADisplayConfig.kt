@@ -31,6 +31,12 @@ sealed class AADisplayConfig<T>(val key: String) {
     object DestroyVirtualDisplayAfter: ArrayStringConfig("DestroyVirtualDisplayAfter")
     object ComGoogleAndroidGmsCarProps: PropertiesConfig("ComGoogleAndroidGmsCarProps")
     object ComGoogleAndroidProjectionGearheadProps: PropertiesConfig("ComGoogleAndroidProjectionGearheadProps")
+    // AA-only home background. Mode: "device" (unchanged), "color" (AaBgColor), "image" (AaBgImage).
+    object AaBgMode: StringConfig("AaBgMode", "device")
+    // ARGB int, default opaque black.
+    object AaBgColor: IntConfig("AaBgColor", -16777216)
+    // Base64 of a downscaled JPEG the hook decodes into the AA backdrop.
+    object AaBgImage: StringConfig("AaBgImage", null)
 
 
     abstract class StringConfig(key: String, private val defValue: String? = null): AADisplayConfig<String?>(key){

@@ -20,10 +20,10 @@
             style="@style/Widget.Material3.CardView.Elevated"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:outlineAmbientShadowColor="?colorPrimary"
-            android:outlineSpotShadowColor="?colorPrimary"
+            android:outlineAmbientShadowColor="@android:color/transparent"
+            android:outlineSpotShadowColor="@android:color/transparent"
             android:stateListAnimator="@null"
-            app:cardBackgroundColor="?colorPrimary"
+            app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
             app:cardElevation="6dp"
             app:cardPreventCornerOverlap="false">
 
@@ -38,7 +38,7 @@
                     android:layout_height="24dp"
                     android:layout_centerVertical="true"
                     app:srcCompat="@drawable/ic_round_check_circle_24"
-                    app:tint="?colorOnPrimary"
+                    app:tint="?attr/colorPrimary"
                     tools:ignore="ContentDescription" />
 
                 <com.google.android.material.textview.MaterialTextView
@@ -49,7 +49,7 @@
                     android:layout_toEndOf="@id/iv_icon"
                     android:fontFamily="sans-serif-medium"
                     android:textAppearance="?textAppearanceTitleMedium"
-                    android:textColor="?colorOnPrimary"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="16sp"
                     tools:text="Activated" />
 
@@ -62,7 +62,7 @@
                     android:layout_marginTop="2dp"
                     android:layout_toEndOf="@id/iv_icon"
                     android:textAppearance="?textAppearanceBodyMedium"
-                    android:textColor="?colorOnPrimary"
+                    android:textColor="?attr/colorOnSurface"
                     tools:text="0.23#16.6-r1" />
 
             </RelativeLayout>
@@ -260,6 +260,106 @@
                         android:maxLines="1"
                         android:singleLine="true" />
                 </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:text="@string/bg_section_title"
+                    android:textAppearance="?textAppearanceTitleMedium" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/til_bg_mode"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="@string/bg_mode_title">
+
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                        android:id="@+id/actv_bg_mode"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="none"
+                        android:maxLines="1"
+                        android:singleLine="true" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <LinearLayout
+                    android:id="@+id/ll_bg_color"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/til_bg_color"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:hint="@string/bg_color_hint">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/et_bg_color"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textCapCharacters|textNoSuggestions"
+                            android:maxLength="9"
+                            android:maxLines="1" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <View
+                        android:id="@+id/v_bg_color_preview"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="12dp"
+                        android:background="@android:color/black" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/ll_bg_image"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_pick_image"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/bg_pick_image" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_clear_image"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/bg_clear_image" />
+
+                    <ImageView
+                        android:id="@+id/iv_bg_preview"
+                        android:layout_width="56dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="12dp"
+                        android:scaleType="centerCrop"
+                        tools:ignore="ContentDescription" />
+                </LinearLayout>
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/tv_bg_image_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/bg_image_none"
+                    android:textAppearance="?textAppearanceBodySmall"
+                    android:textColor="?android:attr/textColorSecondary" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_save"

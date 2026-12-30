@@ -37,4 +37,16 @@
     <string name="settings_saved_pref_access_failed">Settings saved, but hook preference access could not be verified</string>
     <string name="controller_open_menu">Open controller menu</string>
     <string name="controller_hide_menu">Hide controller menu</string>
+    <string name="bg_section_title">AA Background</string>
+    <string name="bg_mode_title">Background</string>
+    <string name="bg_mode_device">Device wallpaper</string>
+    <string name="bg_mode_color">Solid color</string>
+    <string name="bg_mode_image">Custom image</string>
+    <string name="bg_color_hint">Hex color (#RRGGBB)</string>
+    <string name="bg_color_invalid">Enter a hex color like #101018</string>
+    <string name="bg_pick_image">Choose image</string>
+    <string name="bg_clear_image">Clear</string>
+    <string name="bg_image_selected">Image selected</string>
+    <string name="bg_image_none">No image chosen</string>
+    <string name="bg_image_load_failed">Could not load that image</string>
 </resources>

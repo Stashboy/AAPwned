@@ -1,3 +1,12 @@
 <resources>
     <color name="color_warning">#FBC02D</color>
+    <color name="mono_bg">#000000</color>
+    <color name="mono_surface">#161618</color>
+    <color name="mono_card">#1C1C1E</color>
+    <color name="mono_card_high">#242428</color>
+    <color name="mono_accent">#C9CDD6</color>
+    <color name="mono_on_accent">#000000</color>
+    <color name="mono_on_surface">#FFFFFF</color>
+    <color name="mono_on_surface_var">#AEB2B9</color>
+    <color name="mono_outline">#3A3A40</color>
 </resources>

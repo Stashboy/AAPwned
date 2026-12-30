@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.AADisplay" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.AADisplay" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:windowLightNavigationBar">false</item>
@@ -8,7 +8,26 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="preferenceTheme">@style/PreferenceThemeOverlay.Rikka.Material3</item>
         <item name="materialSwitchStyle">@style/Widget.Material3.CompoundButton.MaterialSwitch</item>
+        <item name="android:colorBackground">@color/mono_bg</item>
+        <item name="colorPrimary">@color/mono_accent</item>
+        <item name="colorOnPrimary">@color/mono_on_accent</item>
+        <item name="colorPrimaryContainer">@color/mono_card_high</item>
+        <item name="colorOnPrimaryContainer">@color/mono_on_surface</item>
+        <item name="colorSecondary">@color/mono_accent</item>
+        <item name="colorOnSecondary">@color/mono_on_accent</item>
+        <item name="colorSurface">@color/mono_surface</item>
+        <item name="colorOnSurface">@color/mono_on_surface</item>
+        <item name="colorSurfaceVariant">@color/mono_card</item>
+        <item name="colorOnSurfaceVariant">@color/mono_on_surface_var</item>
+        <item name="colorSurfaceContainerLowest">@color/mono_bg</item>
+        <item name="colorSurfaceContainerLow">@color/mono_surface</item>
+        <item name="colorSurfaceContainer">@color/mono_card</item>
+        <item name="colorSurfaceContainerHigh">@color/mono_card_high</item>
+        <item name="colorSurfaceContainerHighest">@color/mono_card_high</item>
+        <item name="colorOutline">@color/mono_outline</item>
+        <item name="colorOutlineVariant">@color/mono_outline</item>
+        <item name="android:textColorSecondary">@color/mono_on_surface_var</item>
     </style>
 
-    <style name="Theme.AADisplay.Window" parent="Theme.Material3.DynamicColors.DayNight" />
+    <style name="Theme.AADisplay.Window" parent="Theme.Material3.Dark" />
 </resources>

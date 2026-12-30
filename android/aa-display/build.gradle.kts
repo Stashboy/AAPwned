@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.stashboy.aa.pwned"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3039
-        versionName = "0.23#18.2-r2"
+        versionCode = 3040
+        versionName = "0.23#18.2-r3"
         buildConfigField("long", "BUILD_TIME", buildTime.toString())
     }
 

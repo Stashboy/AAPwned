@@ -6,6 +6,15 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.Base64
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.ByteArrayOutputStream
 import android.text.InputType
 import android.util.Log
 import android.view.LayoutInflater
@@ -77,6 +86,18 @@ class MainActivity :
     private var autoLaunchOptions: List<LauncherOption> = emptyList()
     private var autoLaunchDisplayToPackage: Map<String, String> = emptyMap()
     private var savedAutoLaunchPackage: String = ""
+    private var savedBgMode: String = "device"
+    private var savedBgColor: Int = Color.BLACK
+    private var savedBgImageB64: String? = null
+    private var pendingBgImageB64: String? = null
+    private var bgModeDisplayToValue: Map<String, String> = emptyMap()
+    private var bgUserEdited = false
+    private var bindingBackground = false
+
+    private val pickBackgroundImage =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) onBackgroundImagePicked(uri)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ActivityMainBinding.inflate(LayoutInflater.from(this))
@@ -246,10 +267,147 @@ class MainActivity :
             }
         }
 
+        setupBackgroundControls()
+
         baseBinding.btnSave.setOnClickListener {
             persistSettings()
         }
     }
+
+    private fun setupBackgroundControls() {
+        val modeLabels = listOf(
+            getString(R.string.bg_mode_device),
+            getString(R.string.bg_mode_color),
+            getString(R.string.bg_mode_image)
+        )
+        bgModeDisplayToValue = mapOf(
+            modeLabels[0] to "device",
+            modeLabels[1] to "color",
+            modeLabels[2] to "image"
+        )
+        baseBinding.actvBgMode.apply {
+            inputType = InputType.TYPE_NULL
+            keyListener = null
+            threshold = 0
+            isCursorVisible = false
+            showSoftInputOnFocus = false
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, modeLabels))
+            setOnClickListener {
+                (adapter as? ArrayAdapter<*>)?.filter?.filter(null)
+                showDropDown()
+            }
+            setOnItemClickListener { _, _, _, _ ->
+                bgUserEdited = true
+                applyBackgroundModeVisibility()
+                updateSaveButtonState()
+            }
+        }
+        baseBinding.etBgColor.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (!bindingBackground) bgUserEdited = true
+                val c = parseHexColor(s?.toString())
+                if (c != null) {
+                    baseBinding.vBgColorPreview.setBackgroundColor(c)
+                    baseBinding.tilBgColor.error = null
+                }
+                updateSaveButtonState()
+            }
+        })
+        baseBinding.btnPickImage.setOnClickListener { pickBackgroundImage.launch("image/*") }
+        baseBinding.btnClearImage.setOnClickListener {
+            bgUserEdited = true
+            pendingBgImageB64 = null
+            baseBinding.ivBgPreview.setImageDrawable(null)
+            baseBinding.tvBgImageStatus.setText(R.string.bg_image_none)
+            updateSaveButtonState()
+        }
+    }
+
+    private fun bindBackgroundControls() {
+        bindingBackground = true
+        val label = when (savedBgMode) {
+            "color" -> getString(R.string.bg_mode_color)
+            "image" -> getString(R.string.bg_mode_image)
+            else -> getString(R.string.bg_mode_device)
+        }
+        baseBinding.actvBgMode.setText(label, false)
+        baseBinding.etBgColor.setText(colorToHex(savedBgColor))
+        baseBinding.vBgColorPreview.setBackgroundColor(savedBgColor)
+        val img = savedBgImageB64
+        if (img != null) {
+            decodeBase64Bitmap(img)?.let { baseBinding.ivBgPreview.setImageBitmap(it) }
+            baseBinding.tvBgImageStatus.setText(R.string.bg_image_selected)
+        } else {
+            baseBinding.ivBgPreview.setImageDrawable(null)
+            baseBinding.tvBgImageStatus.setText(R.string.bg_image_none)
+        }
+        applyBackgroundModeVisibility()
+        bindingBackground = false
+    }
+
+    private fun selectedBgMode(): String {
+        val raw = baseBinding.actvBgMode.text?.toString()?.trim().orEmpty()
+        return bgModeDisplayToValue[raw] ?: "device"
+    }
+
+    private fun applyBackgroundModeVisibility() {
+        val mode = selectedBgMode()
+        baseBinding.llBgColor.visibility = if (mode == "color") View.VISIBLE else View.GONE
+        val imageVisible = mode == "image"
+        baseBinding.llBgImage.visibility = if (imageVisible) View.VISIBLE else View.GONE
+        baseBinding.tvBgImageStatus.visibility = if (imageVisible) View.VISIBLE else View.GONE
+    }
+
+    private fun parseHexColor(text: String?): Int? {
+        val t = text?.trim()?.removePrefix("#") ?: return null
+        if (t.length != 6 && t.length != 8) return null
+        return runCatching {
+            val v = t.toLong(16)
+            if (t.length == 6) (0xFF000000L or v).toInt() else v.toInt()
+        }.getOrNull()
+    }
+
+    private fun colorToHex(c: Int): String = String.format("#%08X", c)
+
+    private fun onBackgroundImagePicked(uri: Uri) {
+        val b64 = runCatching {
+            val src = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: return@runCatching null
+            val maxEdge = 1280
+            val longest = maxOf(src.width, src.height)
+            val scaled = if (longest > maxEdge) {
+                val s = maxEdge.toFloat() / longest
+                Bitmap.createScaledBitmap(
+                    src,
+                    (src.width * s).toInt().coerceAtLeast(1),
+                    (src.height * s).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else src
+            ByteArrayOutputStream().use { bos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, bos)
+                Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+            }
+        }.getOrNull()
+        if (b64 == null) {
+            Toast.makeText(this, getString(R.string.bg_image_load_failed), Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingBgImageB64 = b64
+        bgUserEdited = true
+        baseBinding.actvBgMode.setText(getString(R.string.bg_mode_image), false)
+        applyBackgroundModeVisibility()
+        decodeBase64Bitmap(b64)?.let { baseBinding.ivBgPreview.setImageBitmap(it) }
+        baseBinding.tvBgImageStatus.setText(R.string.bg_image_selected)
+        updateSaveButtonState()
+    }
+
+    private fun decodeBase64Bitmap(b64: String): Bitmap? = runCatching {
+        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }.getOrNull()
 
     private fun refreshSettingControls() {
         savedAutoOpen = AADisplayConfig.AutoOpen.get(appConfig)
@@ -259,6 +417,16 @@ class MainActivity :
         savedAutoLaunchPackage = AADisplayConfig.AutoLaunchPackage.get(appConfig)?.trim().orEmpty()
         baseBinding.switchAutoOpen.isChecked = savedAutoOpen
         baseBinding.switchDisableWazeOnAa.isChecked = savedDisableWazeOnAa
+
+        savedBgMode = AADisplayConfig.AaBgMode.get(appConfig) ?: "device"
+        savedBgColor = AADisplayConfig.AaBgColor.get(appConfig)
+        savedBgImageB64 = AADisplayConfig.AaBgImage.get(appConfig)
+        if (!bgUserEdited) {
+            pendingBgImageB64 = savedBgImageB64
+            bindBackgroundControls()
+        } else {
+            applyBackgroundModeVisibility()
+        }
 
         detectLauncherEnvironment()
         bindLauncherDropdown()
@@ -566,25 +734,40 @@ class MainActivity :
     }
 
     private fun persistSettings() {
-        val launcherValid = validateLauncherSelection()
-        val delayValid = validateDelaySelection(showError = true)
-        if (!launcherValid || !delayValid) {
+        // Background settings are independent of the launcher/delay validation, so they can be
+        // saved even when the Home Launcher equals the device default (a valid setup for the owner).
+        val bgMode = selectedBgMode()
+        val parsedBgColor = parseHexColor(baseBinding.etBgColor.text?.toString())
+        if (bgMode == "color" && parsedBgColor == null) {
+            baseBinding.tilBgColor.error = getString(R.string.bg_color_invalid)
             updateSaveButtonState()
             return
         }
+        val bgColorToSave = parsedBgColor ?: savedBgColor
+        val bgImageToSave = pendingBgImageB64.orEmpty()
 
-        val launcherPackage = resolveSelectedLauncherPackage() ?: return
-        val delay = resolveSelectedDelaySeconds() ?: return
-        val autoLaunchPackage = resolveSelectedAutoLaunchPackage().takeIf { it != launcherPackage }.orEmpty()
-        val settingsSaved = appConfig.edit()
-            .putBoolean(AADisplayConfig.AutoOpen.key, baseBinding.switchAutoOpen.isChecked)
-            .putBoolean(AADisplayConfig.DisableWazeOnAa.key, baseBinding.switchDisableWazeOnAa.isChecked)
-            .putString(AADisplayConfig.LauncherPackage.key, launcherPackage)
-            .putString(AADisplayConfig.HomePackage.key, launcherPackage)
-            .putString(AADisplayConfig.AutoLaunchPackage.key, autoLaunchPackage)
-            .putString(AADisplayConfig.DelayDestroyTime.key, delay.toString())
-            .commit()
+        val editor = appConfig.edit()
+            .putString(AADisplayConfig.AaBgMode.key, bgMode)
+            .putString(AADisplayConfig.AaBgColor.key, bgColorToSave.toString())
+            .putString(AADisplayConfig.AaBgImage.key, bgImageToSave)
 
+        val launcherValid = validateLauncherSelection()
+        val delayValid = validateDelaySelection(showError = false)
+        val launcherPackage = resolveSelectedLauncherPackage()
+        val delay = resolveSelectedDelaySeconds()
+        val saveLauncher = launcherValid && delayValid && launcherPackage != null && delay != null
+        var autoLaunchPackage = savedAutoLaunchPackage
+        if (saveLauncher) {
+            autoLaunchPackage = resolveSelectedAutoLaunchPackage().takeIf { it != launcherPackage }.orEmpty()
+            editor.putBoolean(AADisplayConfig.AutoOpen.key, baseBinding.switchAutoOpen.isChecked)
+                .putBoolean(AADisplayConfig.DisableWazeOnAa.key, baseBinding.switchDisableWazeOnAa.isChecked)
+                .putString(AADisplayConfig.LauncherPackage.key, launcherPackage)
+                .putString(AADisplayConfig.HomePackage.key, launcherPackage)
+                .putString(AADisplayConfig.AutoLaunchPackage.key, autoLaunchPackage)
+                .putString(AADisplayConfig.DelayDestroyTime.key, delay!!.toString())
+        }
+
+        val settingsSaved = editor.commit()
         val readableForHooks = SharedPreferencesAccess.makeReadableForHooks(this, AADisplayConfig.ConfigName)
         if (!settingsSaved || !readableForHooks) {
             Toast.makeText(this, getString(R.string.settings_saved_pref_access_failed), Toast.LENGTH_LONG).show()
@@ -592,20 +775,23 @@ class MainActivity :
             return
         }
 
-        savedAutoOpen = baseBinding.switchAutoOpen.isChecked
-        savedDisableWazeOnAa = baseBinding.switchDisableWazeOnAa.isChecked
-        savedLauncherPackage = launcherPackage
-        savedAutoLaunchPackage = autoLaunchPackage
-        savedDelayDestroyTime = delay
+        savedBgMode = bgMode
+        savedBgColor = bgColorToSave
+        savedBgImageB64 = pendingBgImageB64
+        bgUserEdited = false
+        if (saveLauncher) {
+            savedAutoOpen = baseBinding.switchAutoOpen.isChecked
+            savedDisableWazeOnAa = baseBinding.switchDisableWazeOnAa.isChecked
+            savedLauncherPackage = launcherPackage
+            savedAutoLaunchPackage = autoLaunchPackage
+            savedDelayDestroyTime = delay!!
+        }
         Toast.makeText(this, getString(R.string.settings_saved_successfully), Toast.LENGTH_SHORT).show()
         updateSaveButtonState()
     }
 
     private fun updateSaveButtonState() {
-        val hasChanges = hasPendingChanges()
-        val enabled = hasChanges &&
-            validateLauncherSelection() &&
-            validateDelaySelection(showError = false)
+        val enabled = hasPendingChanges()
         baseBinding.btnSave.isEnabled = enabled
         baseBinding.btnSave.alpha = if (enabled) 1f else 0.6f
     }
@@ -615,11 +801,16 @@ class MainActivity :
         val currentDisableWazeOnAa = baseBinding.switchDisableWazeOnAa.isChecked
         val currentLauncher = resolveSelectedLauncherPackage()
         val currentDelay = resolveSelectedDelaySeconds()
+        val bgColorNow = parseHexColor(baseBinding.etBgColor.text?.toString())
+        val bgChanged = selectedBgMode() != savedBgMode ||
+            (bgColorNow != null && bgColorNow != savedBgColor) ||
+            pendingBgImageB64 != savedBgImageB64
         return currentAutoOpen != savedAutoOpen ||
             currentDisableWazeOnAa != savedDisableWazeOnAa ||
             currentLauncher != savedLauncherPackage ||
             resolveSelectedAutoLaunchPackage() != savedAutoLaunchPackage ||
-            currentDelay != savedDelayDestroyTime
+            currentDelay != savedDelayDestroyTime ||
+            bgChanged
     }
 
     private fun showValidationMessage(message: String, success: Boolean) {

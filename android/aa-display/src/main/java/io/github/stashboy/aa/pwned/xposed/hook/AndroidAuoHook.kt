@@ -11,6 +11,7 @@ import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.stashboy.aa.pwned.BuildConfig
 import io.github.stashboy.aa.pwned.util.AADisplayConfig
+import io.github.stashboy.aa.pwned.xposed.hook.aa.AaBackgroundHook
 import io.github.stashboy.aa.pwned.xposed.hook.aa.AaBasicsHook
 import io.github.stashboy.aa.pwned.xposed.hook.aa.AaBtnEventHook
 import io.github.stashboy.aa.pwned.xposed.hook.aa.AaDpiHook
@@ -39,7 +40,7 @@ object AndroidAuoHook : BaseHook() {
     override val tagName: String = "AAD_AndroidAuoHook"
     override fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
         val processName = lpparam.processName
-        val hooks = listOf(AaBasicsHook, AaSignatureHook, AaDpiHook, AaBtnEventHook, AaUiHook, AaPropsHook, AaWazeHook).filter { i -> i.isSupportProcess(processName) }
+        val hooks = listOf(AaBasicsHook, AaSignatureHook, AaDpiHook, AaBtnEventHook, AaUiHook, AaBackgroundHook, AaPropsHook, AaWazeHook).filter { i -> i.isSupportProcess(processName) }
         if(hooks.isEmpty()) return
 
         val configPreferences = XSharedPreferences(BuildConfig.APPLICATION_ID, AADisplayConfig.ConfigName)
