@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/launcher_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#101014">
+
+    <!-- HOME: drag-and-drop app grid -->
+    <io.github.stashboy.aa.pwned.ui.launcher.LauncherCellLayout
+        android:id="@+id/home_cells"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:padding="6dp" />
+
+    <!-- Drop here (during a drag) to remove an app from Home -->
+    <TextView
+        android:id="@+id/remove_bar"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_gravity="top"
+        android:gravity="center"
+        android:visibility="gone"
+        android:alpha="0.7"
+        android:background="#CC803030"
+        android:text="✕  Remove"
+        android:textColor="#FFFFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <!-- Gesture indicator (like Android's nav pill): swipe up from here to open the App Library.
+         Not clickable, so touches fall through to the grid's swipe handler. -->
+    <View
+        android:id="@+id/home_handle"
+        android:layout_width="120dp"
+        android:layout_height="5dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="9dp"
+        android:background="@drawable/launcher_handle" />
+
+    <!-- APP LIBRARY overlay (hidden until opened): swipe UP on Home opens it, swipe DOWN closes it -->
+    <!-- (no buttons; fluid finger-tracking drag) -->
+    <io.github.stashboy.aa.pwned.ui.launcher.SwipeDownCloseLayout
+        android:id="@+id/app_drawer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone"
+        android:background="#F2000000"
+        android:padding="10dp">
+
+        <EditText
+            android:id="@+id/drawer_search"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="#22FFFFFF"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp"
+            android:hint="Search apps"
+            android:textColorHint="#80FFFFFF"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp"
+            android:singleLine="true"
+            android:inputType="text"
+            android:imeOptions="actionSearch"
+            android:importantForAutofill="no" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/drawer_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:scrollbars="vertical" />
+    </io.github.stashboy.aa.pwned.ui.launcher.SwipeDownCloseLayout>
+</FrameLayout>

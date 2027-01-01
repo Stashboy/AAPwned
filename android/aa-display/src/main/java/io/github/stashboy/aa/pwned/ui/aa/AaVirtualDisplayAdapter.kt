@@ -44,6 +44,14 @@ class AaVirtualDisplayAdapter(
         private const val WINDOWING_MODE_PINNED = 2
         private const val DISPLAY_IME_POLICY_LOCAL = 0
 
+        /**
+         * AAPwned's own built-in car launcher, stored as a "package/class" component string so the
+         * existing component-launch path (resolveLaunchComponent -> startActivity) runs it on the
+         * mirror. Being our own activity it renders on any device with no launcher3 per-display
+         * gating, is sized for the car screen, and guarantees the mirror is never left black.
+         */
+        const val BUILTIN_LAUNCHER = "io.github.stashboy.aa.pwned/.ui.launcher.AaBuiltinLauncherActivity"
+
         /** Package names to ignore in recent task list */
         private val IGNORE_RECENT_PACKAGE = setOf(
             BuildConfig.APPLICATION_ID,
@@ -101,9 +109,6 @@ class AaVirtualDisplayAdapter(
     
     /** Task ID of the Home package */
     private var mHomeTaskId: Int? = null
-    
-    /** Task ID of the default launch package */
-    private var mLauncherPackageTaskId: Int? = null
     private var mIsDestroying = false
     private val mTrackedPackageUsers = linkedMapOf<String, MutableSet<Int>>()
     /** Session apps whose task the user moved from the car display to the phone. Guarded by mTrackedPackageUsers. */
@@ -191,13 +196,8 @@ class AaVirtualDisplayAdapter(
         trackPackage(mHomePackage, 0)
         val indent = Binder.clearCallingIdentity()
         try {
-            mVirtualDisplay = Instances.displayManager.createVirtualDisplay(
-                "AADisplay-${System.currentTimeMillis()}",
-                width,
-                height,
-                densityDpi,
-                surface,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+            val vdName = "AADisplay-${System.currentTimeMillis()}"
+            val baseFlags = (DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
                     or DisplayManager.VIRTUAL_DISPLAY_FLAG_SECURE
                     // Disabled 2026-10-17: FLAG_PRESENTATION makes media apps (e.g. YouTube) treat
                     // this as a cast/secondary presentation screen, auto-entering fullscreen and
@@ -212,8 +212,28 @@ class AaVirtualDisplayAdapter(
                     or (1 shl 10) //DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
                     or (1 shl 11) //DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP
                     or (1 shl 12) //DisplayManager.VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
-                    or (1 shl 13) //DisplayManager.VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED
-            )
+                    or (1 shl 13)) //DisplayManager.VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED
+            // 1 shl 9 = VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS. Without it, Android 17's
+            // Pixel Launcher (launcher3) refuses to build a per-display component for this mirror
+            // ("PerDisplayInstanceRepo ... not allowed by lifecycle manager") and crashes to a black
+            // car screen, so the device's own home launcher can't be used as the Home Launcher. The
+            // flag is only permitted on a TRUSTED (1 shl 10) display, which is already set above.
+            // Fail-safe: if a platform rejects the flag, retry without it so a display is always made.
+            // Only make the mirror "system-decoration capable" (1 shl 9) when the chosen launcher is a
+            // real device/3rd-party launcher PACKAGE. launcher3/Pixel Launcher needs it (without it it
+            // crashes: "not allowed by lifecycle manager"), but the flag also makes launcher3 MANAGE the
+            // display, which adds a nav bar + taskbar. AAPwned's own built-in launcher is a plain
+            // activity that renders without decorations (like any app), so the default built-in case
+            // gets a clean mirror (no nav bar, no taskbar) with no decor flag at all.
+            val wantDecor = mLauncherPackage != null && mLauncherPackage != BUILTIN_LAUNCHER
+            val flags = if (wantDecor) baseFlags or (1 shl 9) else baseFlags
+            mVirtualDisplay = try {
+                Instances.displayManager.createVirtualDisplay(vdName, width, height, densityDpi, surface, flags)
+            } catch (e: Throwable) {
+                log(TAG, "createVirtualDisplay failed with flags=$flags; retrying minimal:", e)
+                Instances.displayManager.createVirtualDisplay(vdName, width, height, densityDpi, surface, baseFlags)
+            }
+            log(TAG, "mirror decor=$wantDecor (launcher=${mLauncherPackage.orEmpty()})")
         } finally {
             Binder.restoreCallingIdentity(indent)
         }
@@ -229,11 +249,40 @@ class AaVirtualDisplayAdapter(
                 }
                 setDisplayImePolicy(mDisplayId, DISPLAY_IME_POLICY_LOCAL)
                 setShouldShowWithInsecureKeyguard(mDisplayId, false)
-                setShouldShowSystemDecors(mDisplayId, false)
+                // Intentionally NOT calling setShouldShowSystemDecors(mDisplayId, false): we now WANT
+                // system decorations on the mirror so launcher3/Pixel Launcher will accept it as a
+                // home-capable display (see the 1 shl 9 flag at createVirtualDisplay above). On Android
+                // 17 this IWindowManager setter was removed (AOSP 400864452) so the call was already a
+                // dead no-op there; on pre-A17 it would turn decorations back off and fight the fix.
             }
         } catch (e : Throwable){
             log(TAG, "设置虚拟屏幕参数失败: ", e)
         }
+
+        // Hide the navigation bar on the MIRROR ONLY. The 1 shl 9 system-decorations flag (needed so
+        // launcher3/Pixel Launcher accepts this display as home-capable) also turns the nav bar on.
+        // On a secondary display the bar is gated by DisplayPolicy.mHasNavigationBar, which is set
+        // once in its constructor to DisplayContent.isSystemDecorationsSupported(); flipping it false
+        // makes WMS.hasNavigationBar() return false, so SystemUI never creates the TYPE_NAVIGATION_BAR
+        // window and its inset space is reclaimed (not just painted over). Home-capability does NOT
+        // depend on the nav bar (that checks canHostHomeTask/isHomeSupported). One-shot write to a
+        // volatile field; not a per-frame/hot path. STRICTLY scoped to the mirror display id; display
+        // 0 (the phone) has its own DisplayPolicy object this never reaches. Fail-safe: any throw
+        // (e.g. a renamed field on a future build) only leaves the nav bar visible, never a soft-reboot.
+        runCatching {
+            if (mDisplayId != Display.INVALID_DISPLAY && mDisplayId != Display.DEFAULT_DISPLAY) {
+                val wms: Any = ServiceManager.getService(Context.WINDOW_SERVICE)
+                val mRoot = wms.javaClass.getDeclaredField("mRoot").apply { isAccessible = true }.get(wms)
+                val dc = mRoot?.javaClass?.getMethod("getDisplayContent", Integer.TYPE)?.invoke(mRoot, mDisplayId)
+                val policy = dc?.javaClass?.getMethod("getDisplayPolicy")?.invoke(dc)
+                if (policy != null) {
+                    policy.javaClass.getDeclaredField("mHasNavigationBar")
+                        .apply { isAccessible = true }
+                        .setBoolean(policy, false)
+                    log(TAG, "mirror nav bar suppressed (mHasNavigationBar=false) on display=$mDisplayId")
+                }
+            }
+        }.onFailure { log(TAG, "nav bar suppress failed (non-fatal):", it) }
         //mDisplayWindowManager = context.createDisplayContext(mVirtualDisplay.display).getSystemService(WindowManager::class.java).apply {
         mDisplayWindowManager = context.createDisplayContext(mVirtualDisplay.display).createWindowContext(mVirtualDisplay.display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null).getSystemService(WindowManager::class.java).apply {
             addView(
@@ -564,22 +613,6 @@ class AaVirtualDisplayAdapter(
         }
     }
 
-    /**
-     * Launch the app corresponding to default launch package name
-     * Called when virtual display is created. If the app is already running, bring it to front; otherwise start a new instance
-     */
-    private fun startDefaultPackage(){
-        if(mLauncherPackage == null) {
-            log(TAG, "startDefaultPackage skipped: no launcher package")
-            return
-        }
-        if(mLauncherPackageTaskId != null){
-            moveTaskToFront(mLauncherPackageTaskId!!)
-        } else {
-            startActivity(mLauncherPackage!!, 0)
-        }
-    }
-
     fun startActivity(packageName: String, userId: Int): Boolean{
         try {
             if(mDisplayId == Display.INVALID_DISPLAY) return false
@@ -655,7 +688,8 @@ class AaVirtualDisplayAdapter(
             TAG,
             "launcher fallback: defaultHome=${defaultHome.orEmpty()}, candidates=${homeCandidates.joinToString()}, selected=${fallback.orEmpty()}"
         )
-        return fallback
+        // Never leave the mirror empty/black: fall back to AAPwned's own built-in launcher.
+        return fallback ?: BUILTIN_LAUNCHER
     }
 
     private fun resolveLaunchComponent(packageName: String): ComponentName? {
@@ -1040,11 +1074,9 @@ class AaVirtualDisplayAdapter(
             val packageName = componentName?.packageName ?: return
             if(packageName == mHomePackage) {
                 mHomeTaskId = taskId
-            } else if(packageName == mLauncherPackage) {
-                mLauncherPackageTaskId = taskId
             }
         }
-        
+
         /**
          * Called when a task is removed
          * If the removed task is the Home package, restart it
@@ -1053,16 +1085,12 @@ class AaVirtualDisplayAdapter(
             if(mIsDestroying) {
                 if(mHomeTaskId == taskId) {
                     mHomeTaskId = null
-                } else if(mLauncherPackageTaskId == taskId) {
-                    mLauncherPackageTaskId = null
                 }
                 return
             }
             if(mHomeTaskId == taskId) {
                 mHomeTaskId = null
                 startHomeLauncher()
-            } else if(mLauncherPackageTaskId == taskId) {
-                mLauncherPackageTaskId = null
             }
         }
         override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo) {

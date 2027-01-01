@@ -19,8 +19,10 @@ sealed class AADisplayConfig<T>(val key: String) {
     object AutoLaunchPackage: StringConfig("AutoLaunchPackage", null)
     object AutoOpen: BooleanConfig("AutoOpen", false)
     object DisableWazeOnAa: BooleanConfig("DisableWazeOnAa", false)
-    object VirtualDisplayDpi: IntConfig("VirtualDisplayDpi", 0)
-    object AndroidAutoDpi: IntConfig("AndroidAutoDpi", 0)
+    // Car-screen density. 0 = Auto (adaptive per head unit); a Custom value is 100..400 and applies
+    // to both the mirrored app display and Android Auto. Replaces the old VirtualDisplayDpi +
+    // AndroidAutoDpi keys (dropped so a forgotten hidden value can't keep applying).
+    object DisplayDpi: IntConfig("DisplayDpi", 0)
     object DelayDestroyTime: IntConfig("DelayDestroyTime", 180)
     object ScreenOffReplaceLockScreen: BooleanConfig("ScreenOffReplaceLockScreen", false)
     object CloseLauncherDashboard: BooleanConfig("CloseLauncherDashboard", false)

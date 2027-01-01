@@ -4,9 +4,9 @@ import android.content.SharedPreferences
 import android.graphics.Point
 import android.graphics.Rect
 import android.util.Size
-import com.github.kyuubiran.ezxhelper.utils.hookAfter
 import com.github.kyuubiran.ezxhelper.utils.hookBefore
 import com.github.kyuubiran.ezxhelper.utils.loadClass
+import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.stashboy.aa.pwned.util.AADisplayConfig
 import io.github.stashboy.aa.pwned.xposed.hook.AaHook
@@ -21,6 +21,9 @@ object AaDpiHook : AaHook() {
     // DisplayParams.densityDpi is constructor argument 8.
     private const val DPI_ARG_INDEX = 8
 
+    // Custom DPI range offered in the UI; a value outside it (including 0) means Auto = no override.
+    private val CUSTOM_DPI = 100..400
+
     // Resolved independently: a miss on one leaves the other usable.
     private var displayParamsConstructor: Constructor<*>? = null
     private var carDisplayConstructor: Constructor<*>? = null
@@ -28,7 +31,8 @@ object AaDpiHook : AaHook() {
     // Index of the synthetic ctor's trailing default-args int mask, or -1 when the bound ctor is not
     // synthetic. A set bit N makes the ctor use the default for argument N, so the DPI write must
     // also clear bit DPI_ARG_INDEX. Note: AA builds one DisplayParams per projected display (main,
-    // cluster, auxiliary), so AndroidAutoDpi applies to all of them.
+    // cluster, auxiliary), so a Custom DisplayDpi applies to all of them (the DisplayParams branch
+    // has no main-display guard; the CarDisplay branch does, via args[1]==0).
     private var displayParamsMaskIndex: Int = -1
 
     override fun isSupportProcess(processName: String): Boolean {
@@ -106,28 +110,38 @@ object AaDpiHook : AaHook() {
     }
 
     override fun hook(config: SharedPreferences?, lpparam: XC_LoadPackage.LoadPackageParam) {
-        val androidAutoDpi = AADisplayConfig.AndroidAutoDpi.get(config)
-        if (androidAutoDpi < 50) return
+        // Install unconditionally and read the value per construction, so switching Auto<->Custom (or
+        // changing the number) applies on the next connection with no Android Auto force-stop. On Auto
+        // the hooks are no-ops and AA keeps the car's reported DPI.
         displayParamsConstructor?.let { ctor ->
-            ctor.hookAfter { param -> log(tagName, param.thisObject.toString()) }
             ctor.hookBefore { param ->
-                param.args[DPI_ARG_INDEX] = androidAutoDpi
-                val maskIndex = displayParamsMaskIndex
-                if (maskIndex >= 0) {
-                    val mask = param.args[maskIndex] as? Int
-                    if (mask != null) param.args[maskIndex] = mask and (1 shl DPI_ARG_INDEX).inv()
+                val dpi = currentDpi(config)
+                if (dpi in CUSTOM_DPI) {
+                    param.args[DPI_ARG_INDEX] = dpi
+                    val maskIndex = displayParamsMaskIndex
+                    if (maskIndex >= 0) {
+                        val mask = param.args[maskIndex] as? Int
+                        if (mask != null) param.args[maskIndex] = mask and (1 shl DPI_ARG_INDEX).inv()
+                    }
                 }
             }
-            log(tagName, "DisplayParams DPI override armed: dpi=$androidAutoDpi")
+            log(tagName, "DisplayParams DPI override installed (maskIndex=$displayParamsMaskIndex)")
         } ?: log(tagName, "DisplayParams DPI override unavailable")
         carDisplayConstructor?.let { ctor ->
-            ctor.hookAfter { param -> log(tagName, param.thisObject.toString()) }
             ctor.hookBefore { param ->
-                if (param.args[1] == 0 && param.args[2] != androidAutoDpi) {
-                    param.args[2] = androidAutoDpi
+                val dpi = currentDpi(config)
+                // CarDisplay carries the display index in arg 1; guard to the main display (0) only.
+                if (dpi in CUSTOM_DPI && param.args[1] == 0 && param.args[2] != dpi) {
+                    param.args[2] = dpi
                 }
             }
-            log(tagName, "CarDisplay DPI override armed: dpi=$androidAutoDpi")
+            log(tagName, "CarDisplay DPI override installed")
         } ?: log(tagName, "CarDisplay DPI override unavailable")
+    }
+
+    /** Reloads XSharedPreferences on change so a settings edit applies without a process restart. */
+    private fun currentDpi(config: SharedPreferences?): Int {
+        if (config is XSharedPreferences && config.hasFileChanged()) runCatching { config.reload() }
+        return AADisplayConfig.DisplayDpi.get(config)
     }
 }

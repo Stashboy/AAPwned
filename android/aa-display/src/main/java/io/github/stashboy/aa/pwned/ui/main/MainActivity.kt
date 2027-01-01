@@ -50,6 +50,11 @@ class MainActivity :
     MenuProvider {
     companion object {
         const val TAG = "AADisplay_MainActivity"
+        // AAPwned's own built-in car launcher, offered as the default Home Launcher option. The value
+        // is the "package/class" component string (kept in sync with AaVirtualDisplayAdapter.BUILTIN_LAUNCHER),
+        // which resolveLauncherPackage resolves via resolveLaunchComponent.
+        const val BUILTIN_LAUNCHER = "io.github.stashboy.aa.pwned/.ui.launcher.AaBuiltinLauncherActivity"
+        const val BUILTIN_LAUNCHER_LABEL = "AAPwned Launcher (built-in)"
     }
 
     private data class LauncherOption(
@@ -57,10 +62,10 @@ class MainActivity :
         val label: String
     ) {
         val displayName: String
-            get() = if (label.equals(packageName, ignoreCase = true)) {
-                packageName
-            } else {
-                "$label ($packageName)"
+            get() = when {
+                packageName == BUILTIN_LAUNCHER -> label
+                label.equals(packageName, ignoreCase = true) -> packageName
+                else -> "$label ($packageName)"
             }
     }
 
@@ -93,6 +98,11 @@ class MainActivity :
     private var bgModeDisplayToValue: Map<String, String> = emptyMap()
     private var bgUserEdited = false
     private var bindingBackground = false
+    // Display DPI: savedDisplayDpi 0 = Auto, 100..400 = Custom.
+    private var savedDisplayDpi: Int = 0
+    private var dpiModeDisplayToValue: Map<String, String> = emptyMap()
+    private var dpiUserEdited = false
+    private var bindingDpi = false
 
     private val pickBackgroundImage =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -268,6 +278,7 @@ class MainActivity :
         }
 
         setupBackgroundControls()
+        setupDpiControls()
 
         baseBinding.btnSave.setOnClickListener {
             persistSettings()
@@ -360,6 +371,69 @@ class MainActivity :
         baseBinding.tvBgImageStatus.visibility = if (imageVisible) View.VISIBLE else View.GONE
     }
 
+    private fun setupDpiControls() {
+        val modeLabels = listOf(
+            getString(R.string.dpi_mode_auto),
+            getString(R.string.dpi_mode_custom)
+        )
+        dpiModeDisplayToValue = mapOf(
+            modeLabels[0] to "auto",
+            modeLabels[1] to "custom"
+        )
+        baseBinding.actvDpiMode.apply {
+            inputType = InputType.TYPE_NULL
+            keyListener = null
+            threshold = 0
+            isCursorVisible = false
+            showSoftInputOnFocus = false
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, modeLabels))
+            setOnClickListener {
+                (adapter as? ArrayAdapter<*>)?.filter?.filter(null)
+                showDropDown()
+            }
+            setOnItemClickListener { _, _, _, _ ->
+                dpiUserEdited = true
+                applyDpiModeVisibility()
+                updateSaveButtonState()
+            }
+        }
+        baseBinding.etDpiValue.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (!bindingDpi) dpiUserEdited = true
+                if (parseDpiValue(s?.toString()) != null) baseBinding.tilDpiValue.error = null
+                updateSaveButtonState()
+            }
+        })
+    }
+
+    private fun bindDpiControls() {
+        bindingDpi = true
+        val custom = savedDisplayDpi in 100..400
+        baseBinding.actvDpiMode.setText(
+            getString(if (custom) R.string.dpi_mode_custom else R.string.dpi_mode_auto), false
+        )
+        baseBinding.etDpiValue.setText(if (custom) savedDisplayDpi.toString() else "")
+        applyDpiModeVisibility()
+        bindingDpi = false
+    }
+
+    private fun selectedDpiMode(): String {
+        val raw = baseBinding.actvDpiMode.text?.toString()?.trim().orEmpty()
+        return dpiModeDisplayToValue[raw] ?: "auto"
+    }
+
+    private fun applyDpiModeVisibility() {
+        baseBinding.llDpiCustom.visibility = if (selectedDpiMode() == "custom") View.VISIBLE else View.GONE
+    }
+
+    /** The custom DPI value (100..400), or null when blank or out of range. */
+    private fun parseDpiValue(text: String?): Int? {
+        val v = text?.trim()?.toIntOrNull() ?: return null
+        return if (v in 100..400) v else null
+    }
+
     private fun parseHexColor(text: String?): Int? {
         val t = text?.trim()?.removePrefix("#") ?: return null
         if (t.length != 6 && t.length != 8) return null
@@ -428,6 +502,13 @@ class MainActivity :
             applyBackgroundModeVisibility()
         }
 
+        savedDisplayDpi = AADisplayConfig.DisplayDpi.get(appConfig)
+        if (!dpiUserEdited) {
+            bindDpiControls()
+        } else {
+            applyDpiModeVisibility()
+        }
+
         detectLauncherEnvironment()
         bindLauncherDropdown()
         bindDelayDropdown()
@@ -435,6 +516,7 @@ class MainActivity :
 
         val configuredLauncher = savedLauncherPackage.orEmpty()
         val selected = launcherOptions.firstOrNull { it.packageName == configuredLauncher }
+            ?: launcherOptions.firstOrNull { it.packageName == BUILTIN_LAUNCHER }   // default: AAPwned built-in
             ?: launcherOptions.firstOrNull { it.packageName != defaultHomePackage }
             ?: launcherOptions.firstOrNull()
         if (selected != null) {
@@ -463,24 +545,11 @@ class MainActivity :
 
     private fun detectLauncherEnvironment() {
         val pm = packageManager
-        launcherOptions = queryLauncherOptions(pm)
+        // AAPwned's built-in launcher is always the first (recommended, default) choice.
+        launcherOptions = listOf(LauncherOption(BUILTIN_LAUNCHER, BUILTIN_LAUNCHER_LABEL)) + queryLauncherOptions(pm)
 
+        // Still needed by the launcher checks (fallback exclusion, same-launcher guard, Launch-on-connect).
         defaultHomePackage = resolveDefaultHomePackageFallback(pm)
-
-        val homeDisplay = defaultHomePackage?.let { pkg ->
-            launcherOptions.firstOrNull { it.packageName == pkg }?.displayName
-                ?: runCatching {
-                    val appInfo = pm.getApplicationInfo(pkg, 0)
-                    "${pm.getApplicationLabel(appInfo)} ($pkg)"
-                }.getOrDefault(pkg)
-        }
-
-        baseBinding.tvDefaultHome.text = if (!homeDisplay.isNullOrBlank()) {
-            getString(R.string.default_home_detected, homeDisplay)
-        } else {
-            getString(R.string.default_home_unknown)
-        }
-
     }
 
     private fun bindLauncherDropdown() {
@@ -746,25 +815,44 @@ class MainActivity :
         val bgColorToSave = parsedBgColor ?: savedBgColor
         val bgImageToSave = pendingBgImageB64.orEmpty()
 
+        // Display DPI is independent of the launcher, like the background. On an invalid Custom value
+        // keep the previous DPI and report it in the toast rather than aborting the whole save, so
+        // the other valid changes (Auto Open, background, ...) still persist.
+        val dpiMode = selectedDpiMode()
+        val dpiCustom = parseDpiValue(baseBinding.etDpiValue.text?.toString())
+        val dpiInvalid = dpiMode == "custom" && dpiCustom == null
+        if (dpiInvalid) baseBinding.tilDpiValue.error = getString(R.string.dpi_value_invalid)
+        val saveDpi = !dpiInvalid
+        val dpiToSave = if (dpiMode == "custom") (dpiCustom ?: savedDisplayDpi) else 0
+
         val editor = appConfig.edit()
             .putString(AADisplayConfig.AaBgMode.key, bgMode)
             .putString(AADisplayConfig.AaBgColor.key, bgColorToSave.toString())
             .putString(AADisplayConfig.AaBgImage.key, bgImageToSave)
+        if (saveDpi) editor.putString(AADisplayConfig.DisplayDpi.key, dpiToSave.toString())
 
         val launcherValid = validateLauncherSelection()
         val delayValid = validateDelaySelection(showError = false)
         val launcherPackage = resolveSelectedLauncherPackage()
         val delay = resolveSelectedDelaySeconds()
-        val saveLauncher = launcherValid && delayValid && launcherPackage != null && delay != null
+        // The launcher group (LauncherPackage/AutoLaunchPackage) and the delay each save only when
+        // their own validation passes. Everything else is independent of them and always saves, so an
+        // invalid launcher no longer silently drops Auto Open / Disable Waze (and the toast below no
+        // longer claims success for the parts that were kept unchanged).
+        val saveLauncher = launcherValid && launcherPackage != null
+        val saveDelay = delayValid && delay != null
+
+        editor.putBoolean(AADisplayConfig.AutoOpen.key, baseBinding.switchAutoOpen.isChecked)
+            .putBoolean(AADisplayConfig.DisableWazeOnAa.key, baseBinding.switchDisableWazeOnAa.isChecked)
+
         var autoLaunchPackage = savedAutoLaunchPackage
         if (saveLauncher) {
             autoLaunchPackage = resolveSelectedAutoLaunchPackage().takeIf { it != launcherPackage }.orEmpty()
-            editor.putBoolean(AADisplayConfig.AutoOpen.key, baseBinding.switchAutoOpen.isChecked)
-                .putBoolean(AADisplayConfig.DisableWazeOnAa.key, baseBinding.switchDisableWazeOnAa.isChecked)
-                .putString(AADisplayConfig.LauncherPackage.key, launcherPackage)
-                .putString(AADisplayConfig.HomePackage.key, launcherPackage)
+            editor.putString(AADisplayConfig.LauncherPackage.key, launcherPackage)
                 .putString(AADisplayConfig.AutoLaunchPackage.key, autoLaunchPackage)
-                .putString(AADisplayConfig.DelayDestroyTime.key, delay!!.toString())
+        }
+        if (saveDelay) {
+            editor.putString(AADisplayConfig.DelayDestroyTime.key, delay!!.toString())
         }
 
         val settingsSaved = editor.commit()
@@ -779,14 +867,38 @@ class MainActivity :
         savedBgColor = bgColorToSave
         savedBgImageB64 = pendingBgImageB64
         bgUserEdited = false
+        if (saveDpi) {
+            savedDisplayDpi = dpiToSave
+            dpiUserEdited = false
+        }
+        savedAutoOpen = baseBinding.switchAutoOpen.isChecked
+        savedDisableWazeOnAa = baseBinding.switchDisableWazeOnAa.isChecked
         if (saveLauncher) {
-            savedAutoOpen = baseBinding.switchAutoOpen.isChecked
-            savedDisableWazeOnAa = baseBinding.switchDisableWazeOnAa.isChecked
             savedLauncherPackage = launcherPackage
             savedAutoLaunchPackage = autoLaunchPackage
+        }
+        if (saveDelay) {
             savedDelayDestroyTime = delay!!
         }
-        Toast.makeText(this, getString(R.string.settings_saved_successfully), Toast.LENGTH_SHORT).show()
+
+        // Only flag a setting as "not applied" when the user actually tried to change it to an
+        // invalid value (so an unrelated save does not nag about a launcher they never touched).
+        val skipped = buildList {
+            // Only nag about the launcher when the user had one saved and changed it to an invalid
+            // value — not when the field was auto-populated on a fresh install in a degenerate
+            // (single/no launcher) environment.
+            if (!saveLauncher && !savedLauncherPackage.isNullOrEmpty() && launcherPackage != savedLauncherPackage) {
+                add(getString(R.string.default_launch_package_title))
+            }
+            if (!saveDelay && delay != savedDelayDestroyTime) add(getString(R.string.delay_destroy_time_title))
+            if (dpiInvalid) add(getString(R.string.dpi_mode_title))
+        }
+        val message = if (skipped.isEmpty()) {
+            getString(R.string.settings_saved_successfully)
+        } else {
+            getString(R.string.settings_saved_partial, skipped.joinToString(", "))
+        }
+        Toast.makeText(this, message, if (skipped.isEmpty()) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
         updateSaveButtonState()
     }
 
@@ -805,12 +917,19 @@ class MainActivity :
         val bgChanged = selectedBgMode() != savedBgMode ||
             (bgColorNow != null && bgColorNow != savedBgColor) ||
             pendingBgImageB64 != savedBgImageB64
+        val dpiChanged = when (selectedDpiMode()) {
+            "custom" -> parseDpiValue(baseBinding.etDpiValue.text?.toString()).let { it != null && it != savedDisplayDpi }
+            // Auto: changed only when a real custom value (100..400) was previously stored. Matches
+            // bindDpiControls, which shows an out-of-range stored value as Auto.
+            else -> savedDisplayDpi in 100..400
+        }
         return currentAutoOpen != savedAutoOpen ||
             currentDisableWazeOnAa != savedDisableWazeOnAa ||
             currentLauncher != savedLauncherPackage ||
             resolveSelectedAutoLaunchPackage() != savedAutoLaunchPackage ||
             currentDelay != savedDelayDestroyTime ||
-            bgChanged
+            bgChanged ||
+            dpiChanged
     }
 
     private fun showValidationMessage(message: String, success: Boolean) {

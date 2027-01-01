@@ -248,7 +248,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     }
 
     /**
-     * Auto virtual-display density, used when VirtualDisplayDpi is unset (0/<=50).
+     * Auto virtual-display density, used when DisplayDpi is Auto (0, or outside the 100..400 custom range).
      *
      * Picks the HIGHEST density that still keeps smallestWidthDp >= 600, i.e. the large-screen
      * (sw600) layout bucket. Apps mirrored onto the display (notably YouTube) then use their
@@ -271,8 +271,8 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
         val displayWidth = baseBinding.tvDisplay.width
         val displayHeight = baseBinding.tvDisplay.height
-        val displayDpi = AADisplayConfig.VirtualDisplayDpi.get(config).let { configured ->
-            if (configured > 50) configured
+        val displayDpi = AADisplayConfig.DisplayDpi.get(config).let { configured ->
+            if (configured in 100..400) configured
             else adaptiveDisplayDpi(displayWidth, displayHeight)
         }
         Log.i(TAG, "requestDisplay[$reason]: ${displayWidth}x$displayHeight,$displayDpi available=${baseBinding.tvDisplay.isAvailable} requested=$isDisplayCreateRequested display=$displayId")

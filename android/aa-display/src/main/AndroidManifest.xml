@@ -51,6 +51,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- AAPwned's built-in car launcher, shown on the mirror display as the default Home Launcher.
+             Launched explicitly by AaVirtualDisplayAdapter (BUILTIN_LAUNCHER), so no intent-filter. -->
+        <activity
+            android:name=".ui.launcher.AaBuiltinLauncherActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <service
             android:name=".service.AaActivityService"
             android:enabled="true"

@@ -21,8 +21,6 @@
     <string name="auto_launch_package_summary">Opens on top of your launcher each time a new AAPwned car-screen session starts. Turn on Auto Open to see it as soon as Android Auto connects. If the app is already open on the phone it moves to the car screen, and it is closed when the car session ends.</string>
     <string name="auto_launch_none">None</string>
     <string name="auto_launch_unavailable">Unavailable</string>
-    <string name="default_home_detected">Default Home Launcher: %1$s</string>
-    <string name="default_home_unknown">Default Home Launcher: Not detected</string>
     <string name="launcher_list_missing">No launcher packages detected on this device</string>
     <string name="single_launcher_warning">Only one launcher is installed. Using the same launcher as your default home launcher can cause a fatal crash. Install a second launcher first.</string>
     <string name="package_same_error">You cannot set the Home Launcher to the same as your device\'s Default (Launcher) Home app</string>
@@ -34,7 +32,15 @@
     <string name="delay_120_seconds">120 Seconds</string>
     <string name="delay_180_seconds">180 Seconds</string>
     <string name="settings_saved_successfully">Settings saved successfully</string>
+    <string name="settings_saved_partial">Saved. Not applied (invalid): %1$s</string>
     <string name="settings_saved_pref_access_failed">Settings saved, but hook preference access could not be verified</string>
+    <string name="dpi_mode_title">Display DPI</string>
+    <string name="dpi_mode_summary">Density of the car screen. Auto keeps the recommended size per head unit.</string>
+    <string name="dpi_mode_auto">Auto</string>
+    <string name="dpi_mode_custom">Custom</string>
+    <string name="dpi_value_hint">DPI (100–400)</string>
+    <string name="dpi_value_invalid">Enter a number from 100 to 400</string>
+    <string name="dpi_warning">A higher value than Auto can re-lock fullscreen video (e.g. YouTube) and may also resize a cluster/second display.</string>
     <string name="controller_open_menu">Open controller menu</string>
     <string name="controller_hide_menu">Hide controller menu</string>
     <string name="bg_section_title">AA Background</string>
