@@ -19,7 +19,7 @@ AAPwned is the continuation of AADisplay under a new name and package, so it ins
 4. **Reboot.**
 5. Open **AAPwned** and reconfigure your settings (Home Launcher, Delay Destroy Time, etc.) — settings do not carry over from the old package.
 
-AAPwned should then show **Activated**. Everything AADisplay did still works the same way, and later releases add features on top (see the [changelog](docs/CHANGELOG.md)).
+AAPwned should then show **Activated**. The core of AADisplay works the same way; the main difference is that AAPwned now uses its own built-in car launcher by default (you can switch to a third-party launcher in settings), and later releases add features on top (see the [changelog](docs/CHANGELOG.md)).
 
 ## Credits
 
@@ -27,8 +27,8 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
 
 ## Version
 
-- Current module version: `0.23#18.2-r3` (Android Auto target 18.2)
-- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.21.md).
+- Current module version: `0.23#18.2-r4` (Android Auto target 18.2)
+- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.22.md).
   Older release notes are in [docs/release-notes](docs/release-notes).
 
 ## Requirements
@@ -46,7 +46,11 @@ AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)
 3. Reboot device.
 4. Open AAPwned, configure the following, and tap **Save**:
     - Auto Open: opens AAPwned on the car screen by itself once per connection (no tap needed)
-    - Home Launcher: the launcher shown on the car screen and opened by Home
+    - Home Launcher: the launcher shown on the car screen and opened by Home. Defaults to the
+      built-in AAPwned launcher (a car-optimized home + searchable app library); a third-party
+      launcher can be chosen from the dropdown instead.
+    - Display DPI: Auto (default), or a Custom value from 100 to 400 applied to the car screen on the
+      next connection. A value above the Auto one can bring back YouTube's fullscreen lock.
     - Launch on connect (optional): an app (e.g. a map) opened on top of the Home Launcher when a car-screen
       session starts; Home and Back still go to the launcher. Off (None) by default. Thanks to the
       AADisplay-Beta project (koalaauto) for the idea.
