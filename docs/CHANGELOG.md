@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.23.22 (2027-01-01)
+
+### Added
+- **Built-in AAPwned launcher.** A car-optimized home launcher built into the module and set as the
+  default Home Launcher, so the car screen works with no second launcher to install. A drag-and-drop
+  Home grid (seeded with a few apps on first run so it is never blank, and saved independently of the
+  phone's own home) plus a searchable App Library (swipe up to open; ranked prefix / word-start /
+  acronym / substring search), with gesture navigation (swipe up opens, swipe down or Home closes)
+  and a bottom handle. It is AAPwned's own activity on the mirror display, so it renders on any device
+  with no launcher3 per-display gating. On Android 17 the mirror is made system-decoration-capable
+  only when a real third-party launcher package is chosen (launcher3 requires it), and the mirror
+  navigation bar is suppressed. Offered as the default choice in Settings → Home Launcher; third-party
+  launchers are still selectable from the dropdown.
+- **Display DPI setting.** One setting (Auto, or Custom 100–400) replacing the two hidden DPI keys.
+  Auto keeps the previous behavior; Custom applies on the next connection. A value above the Auto one
+  can bring back YouTube's fullscreen lock, which the setting notes.
+
+### Changed
+- **Honest Save.** Settings that do not depend on the Home Launcher now always save; an invalid
+  launcher choice (for example the phone's own launcher) no longer silently drops Auto Open, Disable
+  Waze and the others. The toast reports what was not applied instead of always claiming success.
+- **Settings cleanup.** Removed the "Default Home Launcher:" line and the write-only `HomePackage`
+  key, and removed dead system-service launcher code (`startDefaultPackage`, `mLauncherPackageTaskId`).
+
+### Note
+- This release changes system_server code (the launcher's display handling), so it needs a one-time
+  reboot after install.
+
 ## 0.23.21 (2026-12-30)
 
 ### Added
