@@ -364,6 +364,9 @@ class AaBuiltinLauncherActivity : Activity() {
                 .map { it.second }
         }
         drawerAdapter.submit(result)
+        // After re-filtering, snap the results back to the top so the best match sits above the
+        // keyboard instead of being scrolled off behind it.
+        drawerList.scrollToPosition(0)
     }
 
     /**

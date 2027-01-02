@@ -64,7 +64,7 @@
             android:textSize="15sp"
             android:singleLine="true"
             android:inputType="text"
-            android:imeOptions="actionSearch"
+            android:imeOptions="actionSearch|flagNoExtractUi"
             android:importantForAutofill="no" />
 
         <androidx.recyclerview.widget.RecyclerView

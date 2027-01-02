@@ -30,7 +30,11 @@
         <item name="android:textColorSecondary">@color/mono_on_surface_var</item>
     </style>
 
-    <style name="Theme.AADisplay.Window" parent="Theme.Material3.Dark" />
+    <!-- The overlay windows (controller "sidebar" + mirror) are inflated with this theme from
+         system_server, where Material3 attrs would otherwise fall back to the library's default
+         purple. Inherit Theme.AADisplay so colorPrimaryContainer/colorOutline/colorOnPrimaryContainer
+         resolve to the app's mono (black/white) palette instead. -->
+    <style name="Theme.AADisplay.Window" parent="Theme.AADisplay" />
 
     <style name="DeviceInfoDialogLabel">
         <item name="android:textAlignment">viewStart</item>

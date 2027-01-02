@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.PixelFormat
 import android.content.res.Configuration
+import android.os.Build
 import android.os.CountDownTimer
 import android.view.animation.DecelerateInterpolator
 import android.os.PowerManager
@@ -64,7 +65,9 @@ class DisplayWindow(
     private var mMirrorStatus = false
     private var mControllerCollapsed = true
     private var mControllerDockRight = true
-    private val mControllerPeekPx by lazy { (mContext.resources.displayMetrics.density * 14f).toInt() }
+    // Extra distance the panel slides past the edge during the collapse animation, so it fully
+    // clears the screen before the slim handle re-docks flush against the edge.
+    private val mControllerEdgeGapPx by lazy { (mContext.resources.displayMetrics.density * 6f).toInt() }
 
     private var mDisplayRatio = 1f
     private var mDisplayPower = true
@@ -135,6 +138,13 @@ class DisplayWindow(
         // init()/release() pair up; calling either twice in a row (reconnects, overlapping teardown
         // requests) used to double-register / double-unregister the MIUI receiver.
         private var active = false
+        // A17+ (One UI 9 etc.): createVirtualDisplay + FLAG_OWN_DISPLAY_GROUP is ignored, so the
+        // mirror lands in the phone's display group (group 0) and sleeps with the phone. Use the
+        // per-display VirtualDisplayKeepOn force-ON hooks instead, and do NOT hold the display-bound
+        // SCREEN_BRIGHT wake lock: in group 0 it would keep the phone's own screen from timing out
+        // (the owner requires the phone to still sleep normally during a session). On A16 and below
+        // the mirror gets its own group, so the legacy wake-lock path is kept unchanged.
+        private val useKeepOn = Build.VERSION.SDK_INT >= 37
         fun init(){
             if (active) return
             active = true
@@ -143,23 +153,40 @@ class DisplayWindow(
             } else if(isSupportInteractive){
                 mContext.registerReceiver(this, addAction(IntentFilter()))
                 onReceive(mContext, if(Instances.powerManager.isInteractive) Intent.ACTION_SCREEN_ON else Intent.ACTION_SCREEN_OFF)
-            } else {
-                if (!monitor.isHeld) {
-                    monitor.acquire()
+            } else if(!useKeepOn) {
+                // Wrapped: the lazy builds the hidden newWakeLock(flags,tag,displayId) by reflection,
+                // and init() runs outside the constructor's runCatching, so a throw here would reach
+                // the DisplayWindow constructor on the system_server thread (bootloop). Never fatal.
+                try {
+                    if (!monitor.isHeld) monitor.acquire()
+                } catch (e: Throwable) {
+                    log(TAG, "screen-bright monitor acquire failed (non-fatal)", e)
                 }
+            }
+            if (useKeepOn) {
+                runCatching {
+                    AndroidHook.VirtualDisplayKeepOn.hook(
+                        displayAdapter.mVirtualDisplay.display.name,
+                        displayAdapter.mDisplayId
+                    )
+                }.onFailure { log(TAG, "VirtualDisplayKeepOn.hook failed (non-fatal)", it) }
             }
             AndroidHook.FuckAppUseApplicationContext.hook()
         }
         fun release(){
             if (!active) return
             active = false
+            if (useKeepOn) {
+                runCatching { AndroidHook.VirtualDisplayKeepOn.unHook() }
+                    .onFailure { log(TAG, "VirtualDisplayKeepOn.unHook failed (non-fatal)", it) }
+            }
             if(mScreenOffReplaceLockScreen){
                 AndroidHook.Power.unHook()
             } else if(isSupportInteractive){
                 mContext.unregisterReceiver(this)
                 onReceive(mContext, Intent.ACTION_SCREEN_ON)
-            } else {
-                monitor.release()
+            } else if(!useKeepOn) {
+                runCatching { monitor.release() }
             }
             AndroidHook.FuckAppUseApplicationContext.unHook()
         }
@@ -575,13 +602,14 @@ class DisplayWindow(
         }
         if(mControllerStatus) return
         mControllerBinding?.apply {
-            tryOrNull { Instances.windowManager.addView(root, mControllerLayoutParams) }
+            val added = tryOrNull { Instances.windowManager.addView(root, mControllerLayoutParams); true } ?: false
             applyControllerCollapsedState()
             root.post {
                 applyControllerDockPosition()
             }
             mChangeAlphaCountDownTimer.start()
             mControllerStatus = true
+            log(TAG, "showController: addView=$added collapsed=$mControllerCollapsed")
         }
     }
     private fun hideController(){
@@ -648,13 +676,13 @@ class DisplayWindow(
         val binding = mControllerBinding ?: return
         val displayMetrics = mContext.resources.displayMetrics
         if (collapsed) {
-            // Slide the panel toward the dock edge (leaving only the peek), then swap to the handle
-            // -- a smooth tuck like the native OnePlus sidebar rather than an instant jump.
+            // Slide the panel fully off the dock edge, then swap to the handle (which re-docks
+            // fully on-screen) -- a smooth tuck like the native edge panel rather than an instant jump.
             val panelWidth = getControllerVisibleWidth(binding)
             val targetX = if (mControllerDockRight) {
-                displayMetrics.widthPixels - mControllerPeekPx
+                displayMetrics.widthPixels + mControllerEdgeGapPx
             } else {
-                -(panelWidth - mControllerPeekPx)
+                -(panelWidth + mControllerEdgeGapPx)
             }
             animateControllerX(targetX) {
                 mControllerCollapsed = true
@@ -698,34 +726,47 @@ class DisplayWindow(
             cvHandle.visibility = if (mControllerCollapsed) View.VISIBLE else View.GONE
             llPanel.visibility = if (mControllerCollapsed) View.GONE else View.VISIBLE
             ibExpand.visibility = View.GONE
+            // Put the visible handle bar on whichever edge we're docked to; the rest of cvHandle is a
+            // transparent inward grab margin so the bar stays flush but is still easy to grab.
+            (handleBar.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let {
+                it.gravity = (if (mControllerDockRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+                handleBar.layoutParams = it
+            }
         }
     }
 
-    private fun applyControllerDockPosition() {
+    private fun applyControllerDockPosition(attempt: Int = 0) {
         val binding = mControllerBinding ?: return
         val displayMetrics = mContext.resources.displayMetrics
-        val visibleWidth = getControllerVisibleWidth(binding)
-        val visibleHeight = getControllerVisibleHeight(binding)
-        if (visibleWidth <= 0 || visibleHeight <= 0) return
+        var visibleWidth = getControllerVisibleWidth(binding)
+        var visibleHeight = getControllerVisibleHeight(binding)
+        if (visibleWidth <= 0 || visibleHeight <= 0) {
+            // Not laid out yet. Force a measure so we can still dock correctly, instead of leaving a
+            // slim handle stranded at x=0 (top-left), where it looks like it never appeared.
+            val v = if (mControllerCollapsed) binding.cvHandle else binding.cvPanel
+            v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            visibleWidth = v.measuredWidth
+            visibleHeight = v.measuredHeight
+        }
+        if (visibleWidth <= 0 || visibleHeight <= 0) {
+            if (attempt < 5) binding.root.postDelayed({ applyControllerDockPosition(attempt + 1) }, 16)
+            else log(TAG, "controller dock gave up measuring after $attempt tries")
+            return
+        }
 
-        mControllerLayoutParams.x = if (mControllerCollapsed) {
-            if (mControllerDockRight) {
-                displayMetrics.widthPixels - mControllerPeekPx
-            } else {
-                -(visibleWidth - mControllerPeekPx)
-            }
+        // Dock flush to the chosen edge: the slim handle tucks into the edge like the native edge
+        // panel, and the expanded toolbar snaps flush when docked.
+        mControllerLayoutParams.x = if (mControllerDockRight) {
+            displayMetrics.widthPixels - visibleWidth
         } else {
-            if (mControllerDockRight) {
-                displayMetrics.widthPixels - visibleWidth
-            } else {
-                0
-            }
+            0
         }
         mControllerLayoutParams.y = mControllerLayoutParams.y.coerceIn(
             0,
             (displayMetrics.heightPixels - visibleHeight).coerceAtLeast(0)
         )
         tryOrNull { Instances.windowManager.updateViewLayout(binding.root, mControllerLayoutParams) }
+        log(TAG, "controller docked: collapsed=$mControllerCollapsed x=${mControllerLayoutParams.x} w=$visibleWidth dockRight=$mControllerDockRight")
     }
 
     private fun getControllerVisibleWidth(binding: WindowControllerBinding): Int {
@@ -809,25 +850,38 @@ class DisplayWindow(
                     val visibleWidth = getControllerVisibleWidth(this)
                     val visibleHeight = getControllerVisibleHeight(this)
                     val draggedX = mControllerLayoutParams.x
-                    val slidOffRight = draggedX + visibleWidth > displayMetrics.widthPixels + mControllerPeekPx
-                    val slidOffLeft = draggedX < -mControllerPeekPx
-                    if (isDrag && !mControllerCollapsed && (slidOffRight || slidOffLeft)) {
-                        // Expanded toolbar slid off an edge -> tuck to that edge.
-                        mControllerDockRight = slidOffRight
-                        setControllerCollapsed(true)
-                    } else if (mControllerCollapsed) {
-                        // Collapsed handle stays docked at the peek on the nearer edge.
-                        mControllerDockRight = event.rawX > (displayMetrics.widthPixels / 2f)
-                        applyControllerDockPosition()
+                    val center = draggedX + visibleWidth / 2f
+                    // Within this band of either edge counts as "at the edge" (tuck); released past it,
+                    // out toward the middle, counts as "pulled out" (open / free placement).
+                    val snapMargin = displayMetrics.widthPixels * 0.18f
+                    val nearLeft = draggedX <= snapMargin
+                    val nearRight = draggedX + visibleWidth >= displayMetrics.widthPixels - snapMargin
+                    mControllerDockRight = center > (displayMetrics.widthPixels / 2f)
+                    if (mControllerCollapsed) {
+                        if (isDrag && !nearLeft && !nearRight) {
+                            // Dragged the handle out toward the middle -> open it (no click needed).
+                            expandController()
+                        } else {
+                            // At an edge (or a tap / tiny nudge) -> tuck flush to the nearer edge,
+                            // keeping the new vertical position. Re-apply collapsed state first so the
+                            // visible handle bar's edge gravity follows mControllerDockRight if the
+                            // drag crossed to the other edge.
+                            applyControllerCollapsedState()
+                            applyControllerDockPosition()
+                        }
                     } else {
-                        // Expanded: free placement -- stay wherever dropped (no edge snap), only
-                        // clamped fully on-screen so the toolbar can never be lost off an edge.
-                        mControllerDockRight = (draggedX + visibleWidth / 2f) > (displayMetrics.widthPixels / 2f)
-                        mControllerLayoutParams.x = draggedX.coerceIn(
-                            0, (displayMetrics.widthPixels - visibleWidth).coerceAtLeast(0))
-                        mControllerLayoutParams.y = mControllerLayoutParams.y.coerceIn(
-                            0, (displayMetrics.heightPixels - visibleHeight).coerceAtLeast(0))
-                        tryOrNull { Instances.windowManager.updateViewLayout(root, mControllerLayoutParams) }
+                        if (isDrag && (nearLeft || nearRight)) {
+                            // Dragged the open toolbar to an edge -> tuck it away into that edge.
+                            setControllerCollapsed(true)
+                        } else {
+                            // Free placement: leave the toolbar wherever it was dropped, only clamped
+                            // fully on-screen so it can never be lost off an edge.
+                            mControllerLayoutParams.x = draggedX.coerceIn(
+                                0, (displayMetrics.widthPixels - visibleWidth).coerceAtLeast(0))
+                            mControllerLayoutParams.y = mControllerLayoutParams.y.coerceIn(
+                                0, (displayMetrics.heightPixels - visibleHeight).coerceAtLeast(0))
+                            tryOrNull { Instances.windowManager.updateViewLayout(root, mControllerLayoutParams) }
+                        }
                     }
                     mChangeAlphaCountDownTimer.start()
                 }

@@ -29,5 +29,6 @@
         <item name="android:textColorSecondary">@color/mono_on_surface_var</item>
     </style>
 
-    <style name="Theme.AADisplay.Window" parent="Theme.Material3.Dark" />
+    <!-- See values/themes.xml: inherit the app's mono palette so the overlays aren't default purple. -->
+    <style name="Theme.AADisplay.Window" parent="Theme.AADisplay" />
 </resources>

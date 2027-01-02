@@ -6,27 +6,34 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content">
 
-    <com.google.android.material.card.MaterialCardView
+    <!-- Idle handle: a slim, tall VISIBLE bar (handle_bar) tucked flush to the screen edge, like the
+         native edge panel, sitting inside a WIDER transparent touch area (cv_handle) so it is easy to
+         grab even where the OS reserves the very edge for its own edge-swipe gesture. handle_bar is
+         gravity'd to the docked edge at runtime. Drag it inward to open; drag to either edge to tuck. -->
+    <FrameLayout
         android:id="@+id/cv_handle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="#4D000000"
-        android:visibility="gone"
-        app:cardBackgroundColor="?colorPrimaryContainer"
-        app:strokeColor="?colorOutline"
-        app:strokeWidth="2dp"
-        app:cardCornerRadius="18dp"
-        style="@style/Widget.Material3.CardView.Elevated">
+        android:layout_width="36dp"
+        android:layout_height="96dp"
+        android:visibility="gone">
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/handle_bar"
+            android:layout_width="14dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            app:cardBackgroundColor="?colorPrimaryContainer"
+            app:strokeColor="?colorOutline"
+            app:strokeWidth="1dp"
+            app:cardCornerRadius="7dp"
+            style="@style/Widget.Material3.CardView.Elevated" />
 
         <ImageButton
             android:id="@+id/ib_handle"
-            android:layout_width="@dimen/notification_large_icon_width"
-            android:layout_height="@dimen/notification_large_icon_height"
-            android:background="?android:attr/selectableItemBackground"
-            android:padding="4dp"
-            android:src="@drawable/ic_monitor_24"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/transparent"
             android:contentDescription="@string/controller_open_menu" />
-    </com.google.android.material.card.MaterialCardView>
+    </FrameLayout>
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/cv_panel"

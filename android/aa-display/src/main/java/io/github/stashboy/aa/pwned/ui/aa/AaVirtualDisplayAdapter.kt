@@ -1127,6 +1127,12 @@ class AaVirtualDisplayAdapter(
         }
         override fun onRecentTaskListUpdated() {}
         override fun onRecentTaskRemovedForAddTask(taskId: Int) {}
+        // Added to ITaskStackListener in One UI 9 / Android 17 (verified on SM-F971U, F971USQS5AZL7).
+        // system_server invokes local listeners directly (TaskChangeNotificationController
+        // .forAllLocalListeners), so a missing override is an AbstractMethodError on a system_server
+        // thread -> system_server killed -> soft reboot. No-op is correct: real task lifecycle is
+        // already tracked via onTaskRemoved / onTaskMovedToFront / onTaskDescriptionChanged.
+        override fun onRecentTaskRemoved(taskId: Int) {}
         override fun onRecentTaskListFrozenChanged(frozen: Boolean) {}
         override fun onTaskFocusChanged(taskId: Int, focused: Boolean) {}
         override fun onTaskRequestedOrientationChanged(taskId: Int, requestedOrientation: Int) {}

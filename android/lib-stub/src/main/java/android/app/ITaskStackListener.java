@@ -35,6 +35,9 @@ public interface ITaskStackListener extends IInterface {
     void onRecentTaskListUpdated() throws RemoteException;
     //A16 Add
     void onRecentTaskRemovedForAddTask(int taskId) throws RemoteException;
+    //One UI 9 / Android 17 Add (verified on SM-F971U, build F971USQS5AZL7). A missing override here
+    //is an AbstractMethodError thrown on a system_server thread -> system_server killed -> soft reboot.
+    void onRecentTaskRemoved(int taskId) throws RemoteException;
     void onRecentTaskListFrozenChanged(boolean frozen) throws RemoteException;
     void onTaskFocusChanged(int taskId, boolean focused) throws RemoteException;
     void onTaskRequestedOrientationChanged(int taskId, int requestedOrientation) throws RemoteException;
