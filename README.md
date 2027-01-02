@@ -23,12 +23,12 @@ AAPwned should then show **Activated**. The core of AADisplay works the same way
 
 ## Credits
 
-AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)** — all credit for the original module and its core design goes to Nitsuya. This fork maintains Android Auto compatibility and adds features on top of that work. It also bundles template/helper code from [duzhaokun123](https://github.com/duzhaokun123) and [QAuxiliary (cinit)](https://github.com/cinit/QAuxiliary), under their respective licenses.
+AAPwned is a fork of **[Nitsuya/AADisplay](https://github.com/Nitsuya/AADisplay)** — all credit for the original module and its core design goes to Nitsuya. This fork maintains Android Auto compatibility and adds features on top of that work. The Android 17 / One UI 9 car-screen sleep fix (v0.23.23) is ported from **[nickcatslin/AADisplay-Beta](https://github.com/nickcatslin/AADisplay-Beta)** (GPL-3.0). It also bundles template/helper code from [duzhaokun123](https://github.com/duzhaokun123) and [QAuxiliary (cinit)](https://github.com/cinit/QAuxiliary), under their respective licenses.
 
 ## Version
 
-- Current module version: `0.23#18.2-r4` (Android Auto target 18.2)
-- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.22.md).
+- Current module version: `0.23#18.2-r12` (Android Auto target 18.2)
+- See the [changelog](docs/CHANGELOG.md) and the [latest release notes](docs/RELEASE_NOTES_v0.23.23.md).
   Older release notes are in [docs/release-notes](docs/release-notes).
 
 ## Requirements
