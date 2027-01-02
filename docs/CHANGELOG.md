@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.23.23 (2027-01-01)
+
+### Fixed
+- **Android 17 / One UI 9 crash.** `AaVirtualDisplayAdapter.TaskStackListener` now overrides
+  `ITaskStackListener.onRecentTaskRemoved(int)`, which newer Android added to the interface. Without
+  it, a recent-task removal during a mirror session threw `AbstractMethodError` on a system_server
+  thread and soft-rebooted the phone. No behavior change beyond not crashing.
+- **Car screen sleeping with the phone (issue #3).** On Android 17 / One UI 9 the virtual display was
+  placed in the phone's display group despite `FLAG_OWN_DISPLAY_GROUP`, so the mirror went black and
+  lost touch when the phone screen turned off. A new `AndroidHook.VirtualDisplayKeepOn` forces only
+  our display on/interactive per-display (a copied `requestPowerState` → BRIGHT, `requestDisplayState`
+  → ON, and keep-interactive via `setDisplayInteractivities`), resolving those framework classes
+  through the live system services' own classloader. On Android 17 it also drops the display-bound
+  `SCREEN_BRIGHT` wake lock (in the shared group that lock kept the phone awake), so the phone still
+  sleeps normally. A16 and below are unchanged. Ported, with thanks, from nickcatslin/AADisplay-Beta
+  (GPL-3.0). Gated to SDK ≥ 37.
+- **App Library search.** The built-in launcher's search now refreshes results while the on-screen
+  keyboard is open (`flagNoExtractUi` + `adjustResize`), instead of only after dismissing it, and
+  snaps the top match back into view.
+
+### Changed
+- **Floating controller reworked into a native-edge-panel-style handle.** The idle handle is a slim
+  bar tucked flush to the screen edge inside a wider transparent touch area (so it is easy to grab
+  even where the OS reserves the very edge). Drag it inward to open the toolbar; drag it to either
+  edge to tuck it away; the open toolbar is still freely placeable. The docked position is
+  force-measured so the handle can no longer be stranded off-screen between sessions. The controller
+  and mirror overlays now use the app's monochrome palette instead of the Material default purple
+  (`Theme.AADisplay.Window` inherits `Theme.AADisplay`).
+
+### Note
+- This release changes system_server code (the crash fix, the sleep fix, and the floating
+  controller), so it needs a one-time reboot after install.
+
 ## 0.23.22 (2027-01-01)
 
 ### Added
